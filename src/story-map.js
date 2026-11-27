@@ -24,6 +24,10 @@
 //   .sm-arc + .sm-arc-reveal  stippelboog met mask-pad (pathLength 1) dat de boog intekent (v1.87.0)
 //   .sm-dot              groep vierkantje + eigen kader; zo'n vierkantje krimpt niet in het vizier
 //   .sm-time / .sm-coord teksten in de hoeken onder (tijd tikt; Europe: coördinaten volgen het vizier)
+//   .sm-place[data-place][data-corners]  naam bij een vierkantje (Europe v3, zoals Contact): rect.sm-place-bg +
+//                        text.sm-place-text; maat in schermpixels, hoek gekozen zodat de naam in beeld blijft en niets
+//                        raakt; .is-active = de plek waar het vizier staat (wit)
+//   .sm-hub              beginpunt van de lijnen (World v3: Nederland); vierkantje + kader, licht niet op
 
 (() => {
   const EASE = 'cubic-bezier(0.75, 0, 0.5, 1)';
@@ -80,8 +84,8 @@
   function hideAll(svg) {
     svg.querySelectorAll('.sm-v').forEach((l) => (l.style.transform = 'scaleY(0)'));
     svg.querySelectorAll('.sm-h').forEach((l) => (l.style.transform = 'scaleX(0)'));
-    svg.querySelectorAll('text, .sm-meta-group').forEach((t) => (t.style.opacity = '0'));
-    svg.querySelectorAll('.sm-square, .sm-dot .sm-frame').forEach((q) => (q.style.transform = 'scale(0)'));
+    svg.querySelectorAll('.sm-label, .sm-meta, .sm-meta-group, .sm-place').forEach((t) => (t.style.opacity = '0'));
+    svg.querySelectorAll('.sm-square, .sm-dot .sm-frame, .sm-hub .sm-frame').forEach((q) => (q.style.transform = 'scale(0)'));
     svg.querySelectorAll('.sm-cross-v').forEach((l) => (l.style.transform = 'scaleY(0)'));
     svg.querySelectorAll('.sm-cross-h').forEach((l) => (l.style.transform = 'scaleX(0)'));
     svg.querySelectorAll('.sm-target .sm-frame').forEach((f) => (f.style.transform = 'scale(0)'));
@@ -103,8 +107,11 @@
       const end = q.closest('.sm-dot') || !q.dataset.smDot || q.dataset.smDot !== 'nl' ? 'scale(1)' : 'scale(0.79)';
       play(q, [{ transform: 'scale(0)' }, { transform: end }], { duration: 600, delay: 500 + i * 90, easing: EASE });
     });
-    svg.querySelectorAll('.sm-dot .sm-frame').forEach((f, i) =>
+    svg.querySelectorAll('.sm-hub .sm-frame, .sm-dot .sm-frame').forEach((f, i) =>
       play(f, [{ transform: 'scale(0)' }, { transform: 'scale(1)' }], { duration: 600, delay: 600 + i * 90, easing: EASE }));
+    // Namen bij de vierkantjes (Europe v3) faden in na de vierkantjes, zoals op Contact.
+    svg.querySelectorAll('.sm-place').forEach((g, i) =>
+      play(g, [{ opacity: '0' }, { opacity: '1' }], { duration: 500, delay: 900 + i * 90, easing: 'linear' }));
     // Stippelbogen (sinds v1.87.0): elke boog heeft een mask-pad (.sm-arc-reveal, pathLength 1) dat
     // van begin naar eind wordt getekend, na de vierkantjes. In rust staat het mask op 0 (boog zichtbaar).
     svg.querySelectorAll('.sm-arc-reveal').forEach((r, i) =>
@@ -145,6 +152,7 @@
     const coord = svg.querySelector('.sm-coord');
     const dots = [...svg.querySelectorAll('[data-sm-dot]')].map((q) => ({
       el: q, shrink: !q.closest('.sm-dot'), lat: +q.dataset.lat, lon: +q.dataset.lon,
+      place: svg.querySelector(`.sm-place[data-place="${q.dataset.smDot}"]`),
       x: +q.getAttribute('x') + +q.getAttribute('width') / 2, y: +q.getAttribute('y') + +q.getAttribute('height') / 2,
     }));
     let at = 0, running = false, busy = false, timer = 0;
@@ -158,6 +166,7 @@
       busy = true;
       const from = dots[at], to = dots[(at + n) % dots.length];
       at = (at + n) % dots.length;
+      if (from.place) from.place.classList.remove('is-active');
       play(frame, [{ transform: 'scale(1)' }, { transform: 'scale(0)' }], { duration: 250, easing: EASE });
       if (from.shrink) play(from.el, [{ transform: 'scale(0.79)' }, { transform: 'scale(1)' }], { duration: 250, easing: EASE });
       const move = play(target, [
@@ -179,6 +188,7 @@
       await move.finished.catch(() => {});
       cancelAnimationFrame(raf);
       if (coord) coord.textContent = readout(to.lat, to.lon);
+      if (to.place) to.place.classList.add('is-active');
       play(frame, [{ transform: 'scale(0)' }, { transform: 'scale(1)' }], { duration: 450, easing: EASE });
       if (to.shrink) play(to.el, [{ transform: 'scale(1)' }, { transform: 'scale(0.79)' }], { duration: 450, easing: EASE });
       busy = false;
@@ -324,9 +334,62 @@
         if (out) el.setAttribute('visibility', 'hidden');
       });
     }
-    layout();
-    if ('ResizeObserver' in window) new ResizeObserver(layout).observe(svg);
-    else window.addEventListener('resize', layout);
+    function all() { layout(); places(svg); }
+    all();
+    if ('ResizeObserver' in window) new ResizeObserver(all).observe(svg);
+    else window.addEventListener('resize', all);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(all);
+  }
+
+  // Namen bij de vierkantjes (Europe v3, zoals Contact Map): 0,75rem, hoofdletters, op een vlakje in de achtergrondkleur
+  // (padding 5/6/4 px), vanuit een hoek 0,75rem van het midden van het vierkantje. Per naam de eerste hoek uit
+  // data-corners die helemaal in beeld valt en geen vierkantje of andere naam raakt; liefst ook niet over een
+  // vizierlijn (die loopt door het midden van elk vierkantje). Lukt geen hoek, dan die met de minste botsingen.
+  const PLACE_FONT = 12, PLACE_PAD = [5, 6, 4, 6], PLACE_OFFSET = 12, PLACE_EDGE = 8; // px
+  function places(svg) {
+    const groups = [...svg.querySelectorAll('.sm-place')];
+    if (!groups.length) return;
+    const [, , vw, vh] = svg.getAttribute('viewBox').split(/[ ,]+/).map(Number);
+    const r = svg.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const s = Math.max(r.width / vw, r.height / vh); // px per kaarteenheid
+    const x0 = (vw - r.width / s) / 2, y0 = (vh - r.height / s) / 2;
+    const edge = PLACE_EDGE / s;
+    const view = { l: x0 + edge, t: y0 + edge, r: vw - x0 - edge, b: vh - y0 - edge };
+    const sq = [...svg.querySelectorAll('.sm-dots .sm-square')].map((q) => {
+      const x = +q.getAttribute('x'), y = +q.getAttribute('y'), w = +q.getAttribute('width'), h = +q.getAttribute('height');
+      return { cx: x + w / 2, cy: y + h / 2, box: { l: x - 4 / s, t: y - 4 / s, r: x + w + 4 / s, b: y + h + 4 / s } };
+    });
+    const hit = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+    const placed = [];
+    groups.forEach((g) => {
+      const text = g.querySelector('.sm-place-text'), bg = g.querySelector('.sm-place-bg');
+      const own = svg.querySelector(`.sm-square[data-sm-dot="${g.dataset.place}"]`);
+      if (!text || !bg || !own) return;
+      const fs = PLACE_FONT / s;
+      text.setAttribute('font-size', fs.toFixed(2));
+      const tw = text.getComputedTextLength();
+      const w = tw + (PLACE_PAD[1] + PLACE_PAD[3]) / s, h = (PLACE_FONT + PLACE_PAD[0] + PLACE_PAD[2]) / s;
+      const cx = +own.getAttribute('x') + +own.getAttribute('width') / 2, cy = +own.getAttribute('y') + +own.getAttribute('height') / 2;
+      const off = PLACE_OFFSET / s;
+      let best = null;
+      (g.dataset.corners || 'br bl tr tl').split(/\s+/).forEach((c, order) => {
+        const l = c[1] === 'r' ? cx + off : cx - off - w, t = c[0] === 'b' ? cy + off : cy - off - h;
+        const box = { l, t, r: l + w, b: t + h };
+        let score = 0;
+        if (box.l < view.l || box.r > view.r || box.t < view.t || box.b > view.b) score += 100;
+        sq.forEach((q) => { if (hit(box, q.box)) score += 100; if (q.cx > box.l && q.cx < box.r) score += 1; if (q.cy > box.t && q.cy < box.b) score += 1; });
+        placed.forEach((p) => { if (hit(box, p)) score += 100; });
+        if (!best || score < best.score || (score === best.score && order < best.order)) best = { score, order, box, c };
+      });
+      const b = best.box;
+      bg.setAttribute('x', b.l.toFixed(1)); bg.setAttribute('y', b.t.toFixed(1));
+      bg.setAttribute('width', (b.r - b.l).toFixed(1)); bg.setAttribute('height', (b.b - b.t).toFixed(1));
+      text.setAttribute('x', (b.l + PLACE_PAD[3] / s).toFixed(1));
+      text.setAttribute('y', (b.t + (PLACE_PAD[0] + PLACE_FONT * 0.86) / s).toFixed(1)); // basislijn: hoofdletters in het vlak
+      g.dataset.corner = best.c;
+      placed.push(b);
+    });
   }
 
   function setup(svg) {

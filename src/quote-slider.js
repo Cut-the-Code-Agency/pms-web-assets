@@ -1,24 +1,45 @@
-// Quote Slider (Contact): de offerte hoort bij het mineraal dat in de slider in beeld is.
+// Quote Slider (Contact): de offerte hoort bij het mineraal dat in de slider in beeld is, of bij de mineralen die
+// de bezoeker met "Add to quote" heeft gekozen (meerdere mineralen in één aanvraag, geen mandje; ticket 1244r2tjfv0).
 // Markup (Webflow-component Quote Slider):
-//   [data-quote-title="Request a quote for"]   kop; wordt "Request a quote for <mineraal>" (ook als aria-label,
-//                                               bij elke wissel bijgewerkt). Vanaf 992 px staat
-//                                               de naam op een eigen regel en is de kop zo hoog als de hoogste
-//                                               naam (formulier verspringt niet); ≤ 991 groeit of krimpt de kop
-//                                               zacht mee met de naam (300 ms), de kaart schuift mee.
+//   [data-quote-title="Request a quote for"]   kop; wordt "Request a quote for <mineraal>" of "… for <a>, <b> and <c>"
+//                                               (ook als aria-label, bij elke wissel bijgewerkt). Vanaf 992 px staat
+//                                               de naam op een eigen regel en is de kop minstens zo hoog als de
+//                                               hoogste naam (formulier verspringt niet); ≤ 991 groeit of krimpt de
+//                                               kop zacht mee met de naam (300 ms), de kaart schuift mee.
 //   [data-quote-form-title="Request a quote for"] kleine herhaling boven het formulier (≤ 991): prefix + naam in
 //                                               een span.quote-slider_form_name; wisselt met een korte fade.
 //   [data-quote-slider]                         kaart met de Lumos Slider (Swiper) en Mineral Slides
-//     .mineral-slide_wrap[data-name][data-slug] één mineraal (Name / Slug uit het CMS)
+//     .mineral-slide_wrap[data-name][data-slug] één mineraal (Name / Slug uit het CMS; graad uit de kaart)
 //     [data-quote-link] a                       "View product" → /products/<slug>
-//   input[data-quote-product]                   verborgen veld "Product" in de Quote Form
+//     [data-quote-add][hidden] button           "Add to quote": zet het mineraal in beeld aan/uit (aria-pressed),
+//                                               gekozen = "Added ✓". Zonder script verborgen.
+//   [data-quote-picks][hidden]                  boven het formulier: ul met één sjabloon-li [data-quote-pick]
+//     [data-quote-pick-name] · button[data-quote-pick-remove]   per gekozen mineraal een label met kruisje
+//   input[data-quote-product]                   verborgen veld "Product": "Naam (graad); Naam (graad)"
+//   input[data-quote-grade]                     verborgen veld "Grade": de graden in dezelfde volgorde
+// Niets gekozen → het mineraal in beeld (zoals voorheen). Teksten per taal (html lang): Engels, Nederlands.
 // Zonder data-name valt het script terug op titel + graad uit de kaart. Zonder script: kop
-// "Request a quote for our minerals", knop naar /products, Product leeg.
+// "Request a quote for our minerals", knop naar /products, geen "Add to quote", Product leeg.
 
 (() => {
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   const wide = window.matchMedia('(min-width: 992px)');
+  const lang = (document.documentElement.lang || 'en').toLowerCase().split('-')[0];
+  const TEXT = {
+    en: {
+      prefix: 'Request a quote for', add: 'Add to quote', added: 'Added ✓', and: 'and', list: 'Selected minerals',
+      addLabel: (n) => `Add ${n} to quote`, remove: (n) => `Remove ${n}`, view: (n) => `View product: ${n}`,
+    },
+    nl: {
+      prefix: 'Vraag een offerte aan voor', add: 'Toevoegen aan offerte', added: 'Toegevoegd ✓', and: 'en', list: 'Gekozen mineralen',
+      addLabel: (n) => `${n} toevoegen aan offerte`, remove: (n) => `${n} verwijderen`, view: (n) => `Bekijk product: ${n}`,
+    },
+  };
+  const T = TEXT[lang] || TEXT.en;
   // Kop: op desktop de naam op een eigen regel, kleiner gewoon erachter.
   const head = (prefix, ...name) => (wide.matches ? [prefix, document.createElement('br'), ...name] : [`${prefix} `, ...name]);
+  // "a", "a and b", "a, b and c"
+  const join = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${T.and} ${names[names.length - 1]}`);
 
   function nameOf(slide) {
     if (!slide) return '';
@@ -28,17 +49,39 @@
     const grade = slide.querySelector('.mineral-slide_name > :not(h2):not(h3)');
     return [title && title.textContent.trim(), grade && grade.textContent.trim()].filter(Boolean).join(' ');
   }
+  function gradeOf(slide) {
+    const g = slide && slide.querySelector('.mineral-slide_name > :not(h2):not(h3)');
+    return g ? g.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+  function mineralOf(slide) {
+    if (!slide) return null;
+    const name = nameOf(slide);
+    if (!name) return null;
+    return { key: slide.getAttribute('data-slug') || name, name, grade: gradeOf(slide), slug: slide.getAttribute('data-slug') || '' };
+  }
 
   function setup(section) {
     const card = section.querySelector('[data-quote-slider]');
     const title = section.querySelector('[data-quote-title]');
     const input = section.querySelector('input[data-quote-product]');
+    const gradeInput = section.querySelector('input[data-quote-grade]');
     const link = section.querySelector('[data-quote-link] a');
     const formTitle = section.querySelector('[data-quote-form-title]');
+    const addWrap = section.querySelector('[data-quote-add]');
+    const addBtn = addWrap && addWrap.querySelector('button, a');
+    const addText = addWrap && addWrap.querySelector('.button_main_text');
+    const picksWrap = section.querySelector('[data-quote-picks]');
+    const picksList = picksWrap && picksWrap.querySelector('ul, ol');
+    const template = picksWrap && picksWrap.querySelector('[data-quote-pick]');
     const swiperEl = card && card.querySelector('.swiper');
     if (!card || !swiperEl) return;
-    const prefix = title ? title.getAttribute('data-quote-title') || 'Request a quote for' : '';
-    let last = '';
+    const prefix = TEXT[lang] ? T.prefix : (title && title.getAttribute('data-quote-title')) || T.prefix;
+    const formPrefix = TEXT[lang] ? T.prefix : (formTitle && formTitle.getAttribute('data-quote-form-title')) || prefix;
+    let last = ''; // tekst achter de prefix in de kop (naam in beeld of de gekozen namen)
+    let current = null; // mineraal in beeld
+    const picks = []; // gekozen mineralen, in volgorde van kiezen
+    const isPicked = (m) => !!m && picks.some((p) => p.key === m.key);
+
     // Naam van de kop voor schermlezers: altijd "Request a quote for <naam>" met spatie. Webflow's letter-splitsing
     // (inlaadanimatie) zet eenmalig een aria-label uit de tekst, zonder spatie bij de <br> en daarna nooit meer;
     // het script zet hem bij elke wissel en zet hem terug als iets anders hem overschrijft.
@@ -46,27 +89,86 @@
     const setLabel = () => { const l = label(); if (l && title.getAttribute('aria-label') !== l) title.setAttribute('aria-label', l); };
     if (title && 'MutationObserver' in window) new MutationObserver(setLabel).observe(title, { attributes: true, attributeFilter: ['aria-label'] });
 
+    // Verborgen velden: alle gekozen mineralen met hun graad; niets gekozen = het mineraal in beeld.
+    function fillFields() {
+      const list = picks.length ? picks : current ? [current] : [];
+      if (input) input.value = list.map((m) => (m.grade ? `${m.name} (${m.grade})` : m.name)).join('; ');
+      if (gradeInput) gradeInput.value = list.map((m) => m.grade).filter(Boolean).join('; ');
+    }
+
+    // Kop en kleine herhaling volgen de keuze; zonder keuze het mineraal in beeld.
+    function showTitle() {
+      const text = picks.length ? join(picks.map((m) => m.name)) : current ? current.name : '';
+      if (!text || text === last) return;
+      last = text;
+      setFormTitle(text);
+      if (!title) return;
+      setLabel();
+      if (reduce.matches || !('animate' in title)) { title.replaceChildren(...head(prefix, text)); return; }
+      swap(text);
+    }
+
+    // "Add to quote": staat aan als het mineraal in beeld gekozen is.
+    function syncAdd() {
+      if (!addBtn || !current) return;
+      const on = isPicked(current);
+      addBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      addBtn.setAttribute('aria-label', T.addLabel(current.name));
+      if (addText) addText.textContent = on ? T.added : T.add;
+    }
+
+    // Labels boven het formulier, met een kruisje om weg te halen.
+    function renderPicks(focusIndex) {
+      if (!picksWrap || !picksList || !template) return;
+      picksList.replaceChildren(...picks.map((m) => {
+        const li = template.cloneNode(true);
+        li.removeAttribute('hidden');
+        const n = li.querySelector('[data-quote-pick-name]');
+        if (n) n.textContent = m.name;
+        const x = li.querySelector('[data-quote-pick-remove]');
+        if (x) {
+          x.setAttribute('type', 'button');
+          x.setAttribute('aria-label', T.remove(m.name));
+          x.addEventListener('click', () => toggle(m, true));
+        }
+        return li;
+      }));
+      picksWrap.hidden = !picks.length;
+      if (focusIndex == null) return;
+      const buttons = picksList.querySelectorAll('[data-quote-pick-remove]');
+      const next = buttons[Math.min(focusIndex, buttons.length - 1)];
+      if (next) next.focus();
+      else if (addBtn) addBtn.focus();
+    }
+
+    function toggle(m, fromLabel) {
+      if (!m) return;
+      const i = picks.findIndex((p) => p.key === m.key);
+      if (i > -1) picks.splice(i, 1); else picks.push(m);
+      renderPicks(fromLabel ? i : null);
+      syncAdd();
+      fillFields();
+      showTitle();
+    }
+
     function update(swiper) {
       const slide = swiper.slides[swiper.activeIndex];
       const wrap = slide && (slide.matches('.mineral-slide_wrap') ? slide : slide.querySelector('.mineral-slide_wrap'));
-      const name = nameOf(wrap);
-      const slug = wrap ? wrap.getAttribute('data-slug') : '';
-      if (input) input.value = name;
+      const m = mineralOf(wrap);
       if (link) {
-        link.setAttribute('href', slug ? `/products/${slug}` : '/products');
-        if (name) link.setAttribute('aria-label', `View product: ${name}`);
+        link.setAttribute('href', m && m.slug ? `/products/${m.slug}` : '/products');
+        if (m) link.setAttribute('aria-label', T.view(m.name));
       }
-      if (!name || name === last) return;
-      last = name;
-      setFormTitle(name);
-      if (!title) return;
-      setLabel();
-      if (reduce.matches || !('animate' in title)) { title.replaceChildren(...head(prefix, name)); return; }
-      swap(name);
+      if (!m) return;
+      current = m;
+      syncAdd();
+      fillFields();
+      showTitle();
     }
 
-    // Wissel van mineraal: de letters van de oude naam gaan omhoog uit hun masker, die van de nieuwe
-    // komen er letter voor letter in (zoals de titels in de slider op Home: 750 ms, 0.75,0,0.5,1, 25 ms).
+    // Wissel van tekst: de letters van de oude naam gaan omhoog uit hun masker, die van de nieuwe
+    // komen er letter voor letter in (zoals de titels in de slider op Home: 750 ms, 0.75,0,0.5,1, 25 ms;
+    // bij een lange rij gekozen mineralen sneller na elkaar, samen hooguit ~0,6 s vertraging).
     // "Request a quote for" blijft staan. Schermlezers lezen de naam uit een sr-only kopie.
     const IN = 'cubic-bezier(0.75, 0, 0.5, 1)', OUT = 'cubic-bezier(0.5, 0, 0.75, 1)';
     let run = 0;
@@ -76,7 +178,7 @@
       const span = document.createElement('span');
       span.className = 'quote-slider_form_name';
       span.textContent = name;
-      return [`${formTitle.getAttribute('data-quote-form-title') || prefix || 'Request a quote for'} `, span];
+      return [`${formPrefix} `, span];
     }
     let formRun = 0;
     async function setFormTitle(name) {
@@ -132,8 +234,9 @@
       const me = ++run;
       const old = [...title.querySelectorAll('[data-quote-char]')];
       if (old.length) {
+        const step = Math.min(10, 300 / old.length);
         await Promise.all(old.map((c, i) => c.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-110%)' }],
-          { duration: 300, delay: i * 10, easing: OUT, fill: 'forwards' }).finished.catch(() => {})));
+          { duration: 300, delay: i * step, easing: OUT, fill: 'forwards' }).finished.catch(() => {})));
         if (me !== run) return;
       }
       const sr = document.createElement('span');
@@ -144,32 +247,44 @@
       const before = title.offsetHeight;
       title.replaceChildren(...head(prefix, sr, vis));
       growTo(before);
-      [...vis.querySelectorAll('[data-quote-char]')].forEach((c, i) => c.animate([{ transform: 'translateY(110%)' }, { transform: 'translateY(0)' }],
-        { duration: 750, delay: i * 25, easing: IN, fill: 'backwards' }));
+      const chars = [...vis.querySelectorAll('[data-quote-char]')];
+      const step = Math.min(25, 600 / chars.length);
+      chars.forEach((c, i) => c.animate([{ transform: 'translateY(110%)' }, { transform: 'translateY(0)' }],
+        { duration: 750, delay: i * step, easing: IN, fill: 'backwards' }));
+    }
+
+    // Labels en knop klaarzetten (alleen met script zichtbaar).
+    if (template) template.remove();
+    if (picksList) picksList.setAttribute('aria-label', T.list);
+    if (addWrap && addBtn) {
+      addWrap.hidden = false;
+      if (addBtn.tagName === 'BUTTON') addBtn.setAttribute('type', 'button');
+      addBtn.addEventListener('click', (e) => { e.preventDefault(); toggle(current); });
     }
 
     // Meteen (vóór Webflow de titel in letters splitst voor de inlaadanimatie) de kop zetten op het
     // eerste mineraal; daarna volgt hij de slider.
-    const first = card.querySelector('.mineral-slide_wrap');
-    const firstName = nameOf(first);
-    if (firstName) {
-      if (title) title.replaceChildren(...head(prefix, firstName));
-      if (formTitle) formTitle.replaceChildren(...formTitleContent(firstName));
-      if (input) input.value = firstName;
-      const slug = first.getAttribute('data-slug');
-      if (link && slug) link.setAttribute('href', `/products/${slug}`);
-      last = firstName;
+    const first = mineralOf(card.querySelector('.mineral-slide_wrap'));
+    if (first) {
+      current = first;
+      last = first.name;
+      if (title) title.replaceChildren(...head(prefix, first.name));
+      if (formTitle) formTitle.replaceChildren(...formTitleContent(first.name));
+      fillFields();
+      syncAdd();
+      if (link && first.slug) link.setAttribute('href', `/products/${first.slug}`);
       if (title) setLabel();
     }
 
-    // Desktop: kophoogte vast op de hoogste variant, zodat het formulier niet verspringt bij korte en lange
-    // namen. ≤ 991 geen vaste hoogte vanuit het script (daar gelden de min-heights uit de embed).
+    // Desktop: kophoogte minstens die van de hoogste losse naam, zodat het formulier niet verspringt bij korte en
+    // lange namen (meerdere gekozen mineralen mogen de kop hoger maken). ≤ 991 geen vaste hoogte vanuit het script.
     if (title) {
       const names = [...new Set([...card.querySelectorAll('.mineral-slide_wrap')].map(nameOf).filter(Boolean))];
       const fit = () => {
         if (!wide.matches) { title.style.minHeight = ''; return; }
         const probe = title.cloneNode(false);
         probe.removeAttribute('aria-live');
+        probe.removeAttribute('aria-label');
         probe.setAttribute('aria-hidden', 'true');
         Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', minHeight: '0', width: `${title.clientWidth}px`, left: '0', top: '0' });
         title.parentNode.append(probe);

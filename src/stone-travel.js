@@ -9,11 +9,21 @@
 //     data-stone-land="[data-slug='foundry-grade-chromite-sand'] .mineral-slide_visual" ← landingsvlak (alle kopieën)
 //     data-stone-light=".home-hero_title.is-light, .mineral-slide_title.is-light"   ← lichte titels, alleen op de steen
 //     data-stone-above=".slider_arrow_prev, .slider_arrow_next"             ← elementen die boven de steen blijven
-//     data-stone-size="0.95"></script>                                      ← steen in het startvlak t.o.v. de kleinste zijde
+//     data-stone-size="0.95"                                                ← steen in het startvlak t.o.v. de kleinste zijde
+//     data-stone-blocks=".featured-minerals_wrap, .featured-minerals-alt_wrap" ← mineralenblokken: de steen landt in het
+//                                                                              eerste dat op de pagina staat; land en above
+//                                                                              worden alleen binnen dat blok gezocht
+//     data-stone-toggle="[data-stone-moving]"></script>                     ← schakelaar: staat dit element niet op de
+//                                                                              pagina (Home Hero › Moving Stone uit), dan
+//                                                                              geen reis: foto in de hero, slider ongemoeid
+// Overdracht aan card-spin.js: landt de steen in een blok waar card-spin de middelste kaart laat draaien
+// ([data-card-spin] op het blok), dan neemt card-spin het tekenen over zodra de steen helemaal geland is (zelfde
+// video, zelfde beeld) en geeft het weer terug als je terugscrolt. Bij wisselen draait dan alleen de middelste kaart.
 // Landen: precies op de foto in het landingsvlak (object-fit: contain, vierkant beeld in dezelfde uitsnede).
 // Minder beweging, geen video of geweigerd afspelen: alles blijft zoals Webflow het toont (foto + CSS-mask).
 
 import { ease, clamp01, lerp, lerpPose, makeLightPainter } from './travel-common.js';
+import { getSpinVideo, hasFrame } from './spin-video.js';
 
 const PARK_SCALE = 0.6; // grootte aan de rechterrand t.o.v. het startvlak
 const PARK_INSIDE = 0.65; // deel van de steen dat aan de rechterrand in beeld blijft
@@ -21,6 +31,7 @@ const PARK_INSIDE_MOBILE = -0.3; // mobiel/tablet: net buiten beeld
 const LAND_START = 0.7; // desktop: landing begint als de landingssectie op deze hoogte van het scherm staat
 const MOBILE_MAX = 991;
 const DAMP = 8; // naloop van de scroll (hoger = strakker)
+const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (steen < 1 px van de eindplek)
 
 (() => {
   const script = document.currentScript;
@@ -32,13 +43,11 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
   const slug = pick?.slug || cfg.stoneSlug;
   const start = document.querySelector(cfg.stoneStart);
   if (!start || !slug) return;
-  // WebKit (Safari, en elke browser op iPhone/iPad) speelt alpha alleen in HEVC: op de motor kiezen, niet op de naam
-  const safari = navigator.vendor === 'Apple Computer, Inc.' || /iP(hone|ad|od)/.test(navigator.userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const src = new URL(`../spin/${slug}/spin.${safari ? 'mp4' : 'webm'}`, script.src).href;
   const heroSection = start.closest('section') || start.parentElement;
   const sizeFactor = parseFloat(cfg.stoneSize || '1');
-  // landingsvlak: de slide van de gekozen steen (in data-stone-land staat {slug} of de slug van data-stone-slug)
+  // landingsvlak: de slide van de gekozen steen (in data-stone-land staat {slug} of de slug van data-stone-slug),
+  // alleen binnen het eerste mineralenblok dat op de pagina staat (data-stone-blocks); anders de hele pagina
+  let block = document;
   let landing = cfg.stoneLand || null;
   if (landing && cfg.stoneSlug) landing = landing.replaceAll(cfg.stoneSlug, slug);
   if (landing) landing = landing.replaceAll('{slug}', slug);
@@ -51,14 +60,8 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
   const canvas = document.createElement('canvas');
   const overlay = document.createElement('canvas');
   for (const c of [canvas, overlay]) Object.assign(c.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
-  const video = document.createElement('video');
-  video.muted = video.loop = video.playsInline = true;
-  video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
-  video.preload = 'auto';
-  video.src = src;
-  // in de DOM houden (Safari decodeert anders niet), maar onzichtbaar
-  Object.assign(video.style, { position: 'absolute', width: '2px', height: '2px', opacity: '0', left: '0', top: '0' });
-  stage.append(video, canvas, overlay);
+  stage.append(canvas, overlay);
+  let spin = null, video = null; // gedeelde draaivideo (spin-video.js), pas na DOMContentLoaded
   const ctx = canvas.getContext('2d');
   const octx = overlay.getContext('2d');
 
@@ -71,9 +74,9 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
   }
 
   // Landingsvlakken (de slider maakt kopieën van de slide) en lichte titels; opnieuw zoeken als de DOM verandert
-  let targets = [], lights = [], ready = false;
+  let targets = [], lights = [], ready = false, handedOff = false, claimed = false;
   function collect() {
-    targets = landing ? [...document.querySelectorAll(landing)] : [];
+    targets = landing ? [...block.querySelectorAll(landing)] : [];
     const slides = targets.map(t => t.closest('.swiper-slide') || t);
     const known = new Set(lights.map(l => l.el));
     if (cfg.stoneLight) {
@@ -84,10 +87,22 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
       }
     }
     if (ready) hideDom();
+    else if (claimed) claim(); // ook de lus-kopieën die de slider later maakt
   }
   function hideDom() {
     for (const l of lights) l.el.style.setProperty('color', 'transparent', 'important');
+    if (handedOff) return;
+    // data-stone-held: card-spin.js laat deze foto's met rust zolang de reizende steen ze vervangt
+    claim();
     for (const t of targets) t.querySelectorAll('img').forEach(img => { img.style.opacity = '0'; });
+  }
+  // de foto's van de landingsvlakken zijn van de reizende steen (card-spin.js tekent er dan niet overheen)
+  function claim() {
+    for (const t of targets) t.querySelectorAll('img').forEach(img => img.setAttribute('data-stone-held', ''));
+    cardSpin()?.hold(targets);
+  }
+  function showTargetPhotos() {
+    for (const t of targets) t.querySelectorAll('img').forEach(img => { img.style.opacity = ''; img.removeAttribute('data-stone-held'); });
   }
 
   // Poses in schermpixels: midden + zijde van het vierkante videobeeld
@@ -160,7 +175,7 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
     return { hero, land, target, hr };
   }
 
-  const aboveEls = cfg.stoneAbove ? [...document.querySelectorAll(cfg.stoneAbove)] : [];
+  let aboveEls = [];
   let lastClip = '', shift = 0;
   function clipAbove() {
     if (!aboveEls.length) return;
@@ -227,6 +242,25 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
     octx.globalCompositeOperation = 'source-over';
   }
 
+  // Overdracht aan card-spin.js (zie boven): alleen in een blok met [data-card-spin] en als card-spin geladen is
+  const cardSpin = () => (window.pmsCardSpin && block !== document && block.hasAttribute('data-card-spin')) ? window.pmsCardSpin : null;
+  function handOff(cs) {
+    handedOff = true;
+    showTargetPhotos();
+    cs.release(targets); // card-spin toont de draaiende steen op de actieve kaart, in dit zelfde beeld
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    drawn = false;
+    spin.want('travel', false);
+  }
+  function takeBack(cs) {
+    handedOff = false;
+    cs.hold(targets); // card-spin haalt zijn laag van deze kaarten weg, de reizende steen tekent vanaf dit beeld
+    hideDom();
+  }
+
   let last = performance.now(), drawn = true;
   function frame(t) {
     requestAnimationFrame(frame);
@@ -238,14 +272,21 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
     shift = stageShift();
     const pose = updatePose(dt);
     lastCx = pose.cx;
+    const cs = cardSpin();
+    if (cs) {
+      // geland (0,98: nog < 1 px van de eindplek) en geen slidewissel bezig; terug pas onder 0,97 (geen heen-en-weer)
+      if (!handedOff && progress.land >= HANDOFF && !slideAnim) handOff(cs);
+      else if (handedOff && progress.land < HANDOFF - 0.01) takeBack(cs);
+      if (handedOff) return;
+    }
     const half = pose.size / 2, cx = pose.cx - shift;
     const onScreen = pose.cy + half > 0 && pose.cy - half < vh && cx + half > 0 && cx - half < vw;
     if (!onScreen) {
-      if (drawn) { ctx.clearRect(0, 0, canvas.width, canvas.height); octx.clearRect(0, 0, overlay.width, overlay.height); drawn = false; }
-      if (!video.paused) video.pause();
+      if (drawn) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, overlay.width, overlay.height); drawn = false; }
+      spin.want('travel', false);
       return;
     }
-    if (video.paused) video.play().catch(() => {});
+    spin.want('travel', true);
     drawn = true;
     clipAbove();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -256,6 +297,20 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
   }
 
   async function begin() {
+    // Schakelaar Moving Stone (Home Hero): uit = geen reis, alles blijft zoals Webflow het toont
+    if (cfg.stoneToggle && !document.querySelector(cfg.stoneToggle)) return;
+    if (cfg.stoneBlocks) {
+      block = [...document.querySelectorAll(cfg.stoneBlocks)].find(el => el.getClientRects().length) || null;
+      if (!block) landing = null; // geen mineralenblok: de steen blijft aan de rechterrand
+    }
+    aboveEls = cfg.stoneAbove && block ? [...block.querySelectorAll(cfg.stoneAbove)] : [];
+    if (!block) block = document;
+    collect();
+    if (!targets.length && landing) landing = null; // de gekozen steen staat niet in het blok: rechterrand
+    claimed = true;
+    claim();
+    spin = getSpinVideo(slug, script.src);
+    video = spin.video;
     document.body.appendChild(stage);
     new ResizeObserver(resize).observe(stage);
     resize();
@@ -268,11 +323,12 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
     }).observe(document.body, { childList: true, subtree: true });
     // pas tonen als de video echt speelt; lukt dat niet, dan blijft alles zoals Webflow het toont
     const playing = new Promise((res, rej) => {
+      if (hasFrame(video)) return res();
       video.addEventListener('playing', res, { once: true });
       video.addEventListener('error', rej, { once: true });
     });
-    video.play().catch(() => {});
-    try { await playing; } catch { stage.remove(); return; }
+    spin.want('travel', true);
+    try { await playing; } catch { claimed = false; stage.remove(); showTargetPhotos(); window.pmsCardSpin?.refresh?.(); return; }
     await document.fonts.ready;
     // De hero-foto is beeld 0 van de video op exact de startplek: in hetzelfde beeld wisselen, zonder overvloei
     // (twee bijna gelijke beelden die half doorzichtig over elkaar liggen geven een kort lichter moment)

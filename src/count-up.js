@@ -10,13 +10,16 @@
 //
 // Begint als het blok in beeld komt én zichtbaar is (een Webflow-interaction die het blok laat
 // infaden bepaalt zo het startmoment), één keer. Na 4 s telt het hoe dan ook.
+// Getallen die tegelijk zouden beginnen (bv. twee cijfers naast elkaar in één rij) starten kort na
+// elkaar: tussen twee starts zit minstens GAP seconden.
 // Voor- en achtervoegsel blijven staan; het aantal decimalen en de scheidingstekens van de
 // Webflow-tekst worden aangehouden. Met prefers-reduced-motion blijft de eindwaarde staan.
 // Schermlezers horen meteen de eindwaarde: die staat in een visueel verborgen span in het blok, het
 // tellende getal is aria-hidden.
 // Waarom geen Webflow Interactions: die kunnen geen tekst of getal animeren.
 
-const DURATION = 1.6;
+const DURATION = 1; // seconden (was 1,6; ticket 1244r2tjezh: sneller optellen)
+const GAP = 0.15;   // minimale tijd tussen het begin van twee getallen
 
 function parse(text) {
   const m = text.match(/^(\D*?)(\d[\d.,]*)(.*)$/s);
@@ -44,7 +47,9 @@ const escapeHtml = (c) => c.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace
 // Schrijft de tekst; met marks als HTML in de ouder van de tekstnode (een Webflow <p>/<div>).
 function write(item, text) {
   if (!item.marks) { item.node.nodeValue = text; return; }
-  item.host.innerHTML = text.replace(/\D/g, (c) => `<span class="${item.marks}">${escapeHtml(c)}</span>`);
+  // Eén omhullende span: als de tekst in een flex-container staat (Home Hero: p met display flex), worden de
+  // tekens anders losse flex-items onder elkaar.
+  item.host.innerHTML = '<span style="white-space:nowrap">' + text.replace(/\D/g, (c) => `<span class="${item.marks}">${escapeHtml(c)}</span>`) + '</span>';
 }
 
 const SR_ONLY = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0';
@@ -91,7 +96,12 @@ function init() {
     ease = window.CustomEase.create('pmsCount', '0.25,0,0.25,1');
   }
 
+  // Volgende vrije startmoment (performance.now() in ms): zo begint geen getal binnen GAP van het vorige.
+  let nextStart = 0;
   const run = (item) => {
+    const now = performance.now();
+    const wait = Math.max(0, nextStart - now) / 1000;
+    nextStart = Math.max(now, nextStart) + GAP * 1000 + item.delay * 1000;
     // Breedte van de eindwaarde vasthouden, zodat een label ernaast niet meeschuift tijdens het tellen
     // (gemeten bij de start: dan staat het webfont er).
     write(item, format(item.p.value, item.p));
@@ -101,7 +111,7 @@ function init() {
     gsap.to(state, {
       n: item.p.value,
       duration: DURATION,
-      delay: item.delay,
+      delay: item.delay + wait,
       ease,
       onUpdate: () => { write(item, format(state.n, item.p)); },
       onComplete: () => { write(item, format(item.p.value, item.p)); item.host.style.minWidth = ''; },

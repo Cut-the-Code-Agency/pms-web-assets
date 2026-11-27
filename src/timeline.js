@@ -6,6 +6,7 @@
 //   [data-timeline="item"]    één stap (slide)                   → class is-passed (kaartje over de linkerrand, desktop)
 //   [data-timeline="point"]   jaartal / vierkantje op de lijn     → class is-reached
 //   [data-timeline="card"]    het kaartje                         → class is-reached
+//   [data-timeline="accent"]  hoekje bij het kaartje, titel       → class is-reached (samen met jaartal blauw)
 //   [data-timeline="fill"]    het blauwe stuk lijn naar de volgende stap (transform)
 //
 // Desktop (≥ 992 px): voortgang p = actieve slide + inscroll-voortgang (0 → 1 terwijl de lijn zelf van
@@ -19,6 +20,9 @@
 // slepen en tijdens Swipers overgang, zodat er links niets half afgesneden op volle sterkte staat.
 // Mobiel: Swiper uit, stappen onder elkaar; de lijn vult mee met scrollen tot 60 % van het scherm.
 // prefers-reduced-motion: geen tween; desktop direct tot de volgende stap, mobiel alles bereikt.
+// Desktop: hover op jaartal/vierkantje of kaartje kleurt die stap al (jaartal, hoekje, titel); klik (of Enter/
+// spatie op het jaartal/vierkantje, dat dan een knop is) schuift de tijdlijn zo dat de lijn bij die stap is,
+// net als met de pijlen (ticket 1244r2tjf8m).
 
 (function () {
   const DESKTOP = window.matchMedia('(min-width: 992px)');
@@ -51,7 +55,10 @@
       return {
         item,
         points: item.querySelectorAll('[data-timeline="point"]'),
+        accents: item.querySelectorAll('[data-timeline="accent"]'),
         card,
+        reached: false,
+        hover: false,
         edges: zone ? [zone].concat(Array.from(zone.children)) : [item],
         fill: item.querySelector('[data-timeline="fill"]'),
       };
@@ -67,8 +74,11 @@
     let fitQueued = false;
 
     function mark(part, reached) {
-      part.points.forEach((p) => p.classList.toggle('is-reached', reached));
-      if (part.card) part.card.classList.toggle('is-reached', reached);
+      part.reached = reached;
+      const on = reached || part.hover;
+      part.points.forEach((p) => p.classList.toggle('is-reached', on));
+      part.accents.forEach((a) => a.classList.toggle('is-reached', on));
+      if (part.card) part.card.classList.toggle('is-reached', on);
     }
 
     // Gepasseerd = linkerkant van het kaartje meer dan 1 px voorbij de linkerrand van de slider. Loopt er een
@@ -184,6 +194,8 @@
         swiper.wrapperEl.style.transform = '';
       }
       if (!gsap || !gsap.isTweening(state)) state.active = DESKTOP.matches ? swiper.activeIndex : 0;
+      if (bound) setA11y();
+      if (!DESKTOP.matches) parts.forEach((part) => { part.hover = false; });
       markPassed();
       queue();
     }
@@ -226,6 +238,66 @@
         document.fonts.addEventListener('loadingdone', queueFit);
       }
       fitSwiper();
+      bindSteps();
+    }
+
+    // Klik/hover/toetsenbord op de stappen (alleen desktop, als Swiper aan staat).
+    function interactive() { return !!swiper && swiper.enabled && DESKTOP.matches; }
+    function goTo(k) {
+      if (!interactive()) return;
+      // De lijn loopt één stap vóór de actieve slide: om de lijn bij stap k te krijgen is slide k − 1 actief.
+      const target = Math.max(0, Math.min(k - 1, swiper.slides.length - 1));
+      if (target !== swiper.activeIndex) swiper.slideTo(target);
+    }
+    function labelFor(part) {
+      const t = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const year = Array.from(part.points).filter((p) => p.offsetParent !== null).map(t).find(Boolean) || '';
+      const title = part.accents.length ? t(Array.from(part.accents).find((a) => a.textContent.trim())) : '';
+      return [year, title].filter(Boolean).join(': ');
+    }
+    function keyTarget(part) {
+      // Zichtbare stip (jaartal in About, vierkantje in Supply Chain) wordt de knop.
+      return Array.from(part.points).find((p) => p.offsetParent !== null) || null;
+    }
+    function setA11y() {
+      const on = interactive();
+      parts.forEach((part) => {
+        part.points.forEach((p) => {
+          const target = on && p === keyTarget(part);
+          if (target) {
+            p.setAttribute('role', 'button');
+            p.setAttribute('tabindex', '0');
+            p.setAttribute('aria-label', labelFor(part));
+          } else {
+            p.removeAttribute('role');
+            p.removeAttribute('tabindex');
+            p.removeAttribute('aria-label');
+          }
+        });
+      });
+    }
+    let bound = false;
+    function bindSteps() {
+      if (bound) return;
+      bound = true;
+      parts.forEach((part, k) => {
+        const hotspots = Array.from(part.points).concat(part.card ? [part.card] : []);
+        const setHover = (v) => { part.hover = v && interactive(); mark(part, part.reached); };
+        hotspots.forEach((el) => {
+          el.addEventListener('mouseenter', () => setHover(true));
+          el.addEventListener('mouseleave', () => setHover(false));
+          el.addEventListener('click', () => { if (swiper.allowClick !== false) goTo(k); });
+        });
+        part.points.forEach((p) => p.addEventListener('keydown', (e) => {
+          if (!interactive() || p.getAttribute('role') !== 'button') return;
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); goTo(k); }
+        }));
+        part.points.forEach((p) => {
+          p.addEventListener('focus', () => { if (p.matches(':focus-visible')) setHover(true); });
+          p.addEventListener('blur', () => setHover(false));
+        });
+      });
+      setA11y();
     }
 
     // Het Lumos-script maakt de Swiper bij DOMContentLoaded; wacht tot hij er is.
