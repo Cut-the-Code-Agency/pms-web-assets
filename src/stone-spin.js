@@ -1,8 +1,12 @@
 // Stone spin: draaiende steen uit een AI-video (Veo 3.1), vrijstaand. Map spin/<slug>/:
 //   spin.webm (VP9 met alpha, Chrome/Firefox) en spin.mp4 (HEVC met alpha, Safari): 184 beelden, 24 per seconde, één rondje.
 //   f000–f047.webp: beeldreeks (48 beelden) als terugval met data-mode="frames".
-// De stilstaande steen (CMS Stone Image, zelfde uitsnede als beeld 0) blijft staan tot de steen echt draait,
-// daarna vervaagt hij (600 ms). Pauzeert buiten beeld. Minder beweging: blijft de foto.
+// De stilstaande steen (CMS Stone Image, zelfde uitsnede als beeld 0) blijft staan tot de steen echt draait
+// (er is een videobeeld getekend en de tijd loopt: requestVideoFrameCallback, anders timeupdate met currentTime > 0;
+// niet op loadeddata of alleen 'playing', want Safari meldt 'playing' soms zonder dat er een beeld komt),
+// daarna vervaagt hij (600 ms). Stokt of pauzeert de video, of komt de pagina terug uit de back/forward-cache,
+// dan staat de foto meteen weer; start hij niet, dan blijft de foto. Pauzeert buiten beeld. Minder beweging: blijft de foto.
+// De thumbnail van de steen (knop linksonder) blijft altijd de stilstaande foto.
 // Doelen: de steen in Product Hero (slug uit de URL /products/<slug>) en steenafbeeldingen in een link naar /products/<slug>.
 (() => {
   const script = document.currentScript;
@@ -46,6 +50,12 @@
     img.style.transition = 'opacity 600ms ease';
     img.style.opacity = '0';
   }
+  // terug naar de foto: direct, zodat het vak nooit leeg is
+  function hide(img, el) {
+    img.style.transition = 'none';
+    img.style.opacity = '';
+    el.style.opacity = '0';
+  }
 
   function attachVideo(img, slug) {
     const v = document.createElement('video');
@@ -55,13 +65,48 @@
     v.preload = 'auto';
     v.src = `${base}${slug}/spin.${safari ? 'mp4' : 'webm'}`;
     overlay(img, v);
-    v.addEventListener('playing', () => show(img, v), { once: true });
-    v.addEventListener('error', () => v.remove(), { once: true });
+
+    // shown = video staat over de foto. Alleen wisselen als er echt een beeld getekend is en de tijd loopt.
+    let shown = false, armed = false, last = -1, frozen = 0;
+    const reveal = () => {
+      armed = false;
+      if (shown || v.paused || v.readyState < 3 || !(v.currentTime > 0)) return;
+      shown = true; last = v.currentTime; frozen = 0;
+      show(img, v);
+    };
+    const arm = () => {
+      if (shown || armed) return;
+      armed = true;
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => requestAnimationFrame(reveal));
+      else {
+        const onTime = () => { if (v.currentTime > 0) { v.removeEventListener('timeupdate', onTime); requestAnimationFrame(reveal); } };
+        v.addEventListener('timeupdate', onTime);
+      }
+    };
+    const back = () => { armed = false; if (shown) { shown = false; hide(img, v); } };
+    v.addEventListener('playing', arm);
+    ['waiting', 'stalled', 'pause', 'emptied', 'abort'].forEach(t => v.addEventListener(t, back));
+    v.addEventListener('error', () => { back(); v.remove(); }, { once: true });
+    // waakhond: staat de tijd stil terwijl de video zogenaamd speelt (Safari), dan de foto terug
+    setInterval(() => {
+      if (!shown) return;
+      if (v.currentTime === last) { if (++frozen >= 2) { back(); arm(); } }
+      else { last = v.currentTime; frozen = 0; }
+    }, 700);
+
     // alleen afspelen als hij in beeld is en het tabblad zichtbaar is; geweigerd afspelen = foto blijft
     let visible = true;
-    const sync = () => (visible && !document.hidden ? v.play().catch(() => {}) : v.pause());
+    const sync = () => {
+      if (visible && !document.hidden) {
+        const p = v.play();
+        if (p && p.then) p.then(arm, back); else arm();
+      } else { v.pause(); back(); }
+    };
     new IntersectionObserver(([e]) => { visible = e.isIntersecting; sync(); }).observe(img);
     document.addEventListener('visibilitychange', sync);
+    // terug uit de back/forward-cache (Safari): eerst de foto, dan opnieuw starten
+    addEventListener('pagehide', back);
+    addEventListener('pageshow', e => { if (e.persisted) { back(); sync(); } });
   }
 
   const sets = {};
@@ -100,6 +145,7 @@
   function init() {
     document.querySelectorAll(TARGETS).forEach(img => {
       if (img.dataset.stoneSpin) return;
+      if (img.closest('[data-gallery-thumb], button')) return; // thumbnail: altijd de foto
       const link = img.closest('a[href*="/products/"], a[href*="/minerals/"]');
       const slug = link ? slugFromPath(link.getAttribute('href')) : slugFromPath(location.pathname);
       if (!SLUGS.includes(slug)) return;
