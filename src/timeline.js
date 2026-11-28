@@ -21,8 +21,9 @@
 // Mobiel: Swiper uit, stappen onder elkaar; de lijn vult mee met scrollen tot 60 % van het scherm.
 // prefers-reduced-motion: geen tween; desktop direct tot de volgende stap, mobiel alles bereikt.
 // Desktop: hover op jaartal/vierkantje of kaartje kleurt die stap al (jaartal, hoekje, titel); klik (of Enter/
-// spatie op het jaartal/vierkantje, dat dan een knop is) schuift de tijdlijn zo dat de lijn bij die stap is,
-// net als met de pijlen (ticket 1244r2tjf8m).
+// spatie op het jaartal/vierkantje, dat dan een knop is) maakt die stap direct de actieve slide (links) en de
+// lijn loopt ernaartoe (ticket 1244r2tjf8m). Bij laden loopt de lijn één stap vóór (inscrollen); na de eerste
+// bediening eindigt de lijn bij de actieve slide, ook bij pijlen en streepjes (v1.93.0, eindmeting 27-11).
 
 (function () {
   const DESKTOP = window.matchMedia('(min-width: 992px)');
@@ -68,7 +69,9 @@
     const lineEl = firstFill ? firstFill.fill.parentElement : swiperEl;
     const gsap = window.gsap;
     const ease = gsap ? easeFor(gsap) : null;
-    const state = { active: 0 };
+    // lead 1: de lijn loopt één stap vóór de actieve slide (inscrollen bij laden). Na de eerste bediening
+    // (klik, toets, pijl, streepje, slepen) lead 0: de lijn eindigt bij de actieve slide = de stap links.
+    const state = { active: 0, lead: 1 };
     let swiper = null;
     let queued = false;
     let fitQueued = false;
@@ -125,11 +128,21 @@
       requestAnimationFrame(trackFrame);
     }
 
-    function renderDesktop() {
+    function scrollIn() {
       const vh = window.innerHeight;
       const top = lineEl.getBoundingClientRect().top;
-      const scroll = REDUCE.matches ? 1 : clamp((vh * START - top) / (vh * (START - END)), 0, 1);
-      const p = clamp(state.active + scroll, 0, parts.length - 1);
+      return REDUCE.matches ? 1 : clamp((vh * START - top) / (vh * (START - END)), 0, 1);
+    }
+    // Eerste bediening: de voorsprong van de lijn opgaan in active, zodat de lijn niet terugspringt.
+    function dropLead() {
+      if (!state.lead) return;
+      if (gsap) gsap.killTweensOf(state);
+      state.active = clamp(state.active + state.lead * scrollIn(), 0, parts.length - 1);
+      state.lead = 0;
+    }
+
+    function renderDesktop() {
+      const p = clamp(state.active + state.lead * scrollIn(), 0, parts.length - 1);
       parts.forEach((part, k) => {
         if (part.fill) part.fill.style.transform = 'scaleX(' + clamp(p - k, 0, 1) + ')';
         mark(part, p >= k - 0.001);
@@ -208,6 +221,7 @@
 
     function onSlide() {
       const to = swiper.activeIndex;
+      if (DESKTOP.matches) dropLead();
       markPassed();
       if (gsap && !REDUCE.matches) {
         gsap.to(state, { active: to, duration: 0.75, ease, overwrite: true, onUpdate: queue });
@@ -245,9 +259,20 @@
     function interactive() { return !!swiper && swiper.enabled && DESKTOP.matches; }
     function goTo(k) {
       if (!interactive()) return;
-      // De lijn loopt één stap vóór de actieve slide: om de lijn bij stap k te krijgen is slide k − 1 actief.
-      const target = Math.max(0, Math.min(k - 1, swiper.slides.length - 1));
+      // Direct naar de aangeklikte stap: die slide wordt actief (links) en de lijn eindigt erbij (lead 0).
+      dropLead();
+      const item = parts[k].item;
+      const real = item.getAttribute('data-swiper-slide-index');
+      if (swiper.params.loop && real !== null) {
+        if (swiper.realIndex !== Number(real)) swiper.slideToLoop(Number(real));
+        else onSlide();
+        return;
+      }
+      let target = swiper.slides.indexOf ? swiper.slides.indexOf(item) : Array.prototype.indexOf.call(swiper.slides, item);
+      if (target < 0) target = k;
+      target = Math.max(0, Math.min(target, swiper.slides.length - 1));
       if (target !== swiper.activeIndex) swiper.slideTo(target);
+      else onSlide(); // al actief: alleen de lijn erheen (bv. na laden, waar de lijn één stap vóór liep)
     }
     function labelFor(part) {
       const t = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
