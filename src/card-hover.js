@@ -17,6 +17,11 @@ const IN = 0.45;
 const OUT = 0.25;
 const FADE_IN = 0.3;
 const FADE_OUT = 0.2;
+// Overzichtsbeeld (Europa → uitsnede) is een zoom van ~2,6×: op het tempo van de gewone hover was dat te
+// heftig (ticket 1244r2tjfcc, feedback 30-11). Eigen, rustiger tempo en zachte uitloop; vierkantje en titel
+// houden IN/OUT.
+const OV_IN = 1.2;
+const OV_OUT = 0.7;
 
 // Varianten waarin de foto meezoomt. Webflow zet de variant op de kaart als data-wf--card-primary--variant="cta"
 // (naam in kleine letters); oudere publicaties gaven data-wf-variant-state met het variant-id. Beide tellen.
@@ -26,12 +31,13 @@ function init() {
   const gsap = window.gsap;
   if (!gsap) return;
 
-  const ease = { in: 'power2.inOut', out: 'power2.inOut', fade: 'sine.inOut' };
+  const ease = { in: 'power2.inOut', out: 'power2.inOut', fade: 'sine.inOut', ov: 'power2.out' };
   if (window.CustomEase) {
     gsap.registerPlugin(window.CustomEase);
     ease.in = window.CustomEase.create('pmsHoverIn', '0.75,0,0.5,1');
     ease.out = window.CustomEase.create('pmsHoverOut', '0.5,0,0.75,1');
     ease.fade = window.CustomEase.create('pmsFade', '0.5,0,0.5,1');
+    ease.ov = window.CustomEase.create('pmsOverview', '0.35,0,0.2,1');
   }
 
   // Kaarten zonder link of knop (bv. een toepassing zonder industrie) reageren niet: ze zijn niet klikbaar.
@@ -103,18 +109,22 @@ function init() {
       const k = Math.max(w / nw, h / nh);
       return `${(w - nw * k) / 2 + ov.fx * nw * k}px ${(h - nh * k) / 2 + ov.fy * nh * k}px`;
     };
-    const FADE_FROM = 0.55; // overzicht blijft dekkend tot hier, daarna fadet het weg
+    // Overzicht vloeit vroeg over in de uitsnede, zodat de grote sprong niet scherp in beeld is.
+    const FADE_FROM = 0.3; // dekkend tot hier
+    const FADE_TO = 0.85; // helemaal weg vanaf hier
+    const ovs = { p: 0 }; // eigen voortgang van het overzicht (eigen tempo)
+    const drawOv = () => {
+      if (!ovOn()) return;
+      const sc = 1 + (ov.S * zoom - 1) * ovs.p; // schaal van het overzicht
+      const origin = ovOrigin();
+      const f = Math.min(1, Math.max(0, (ovs.p - FADE_FROM) / (FADE_TO - FADE_FROM)));
+      gsap.set(ov.el, { scale: sc, transformOrigin: origin, opacity: 1 - f });
+      // Hoofdbeeld (en video) lopen precies gelijk met het overzicht: zelfde vast punt, schaal sc / S.
+      if (images.length) gsap.set(images, { scale: sc / ov.S, transformOrigin: origin });
+    };
     const draw = () => {
       if (marker) gsap.set(marker, { scale: sync.p, transformOrigin: '0% 0%' });
       if (title) gsap.set(title, { x: restX + (hoverX - restX) * sync.p });
-      if (ovOn()) {
-        const zoom = ZOOM[variant] || 1;
-        const sc = 1 + (ov.S * zoom - 1) * sync.p; // schaal van het overzicht
-        const origin = ovOrigin();
-        gsap.set(ov.el, { scale: sc, transformOrigin: origin, opacity: sync.p <= FADE_FROM ? 1 : Math.max(0, 1 - (sync.p - FADE_FROM) / (1 - FADE_FROM)) });
-        // Hoofdbeeld (en video) lopen precies gelijk met het overzicht: zelfde vast punt, schaal sc / S.
-        if (images.length) gsap.set(images, { scale: sc / ov.S, transformOrigin: origin });
-      }
     };
     const syncOverview = () => {
       if (!ov) return;
@@ -133,12 +143,13 @@ function init() {
       // Terug in rust: inline transforms weg, zodat de classes weer gelden (ook na een breakpointwissel).
       const done = () => {
         draw();
-        if (sync.p === 0) {
-          gsap.set([marker, title].filter(Boolean), { clearProps: 'transform' });
-          if (ov) gsap.set([ov.el, ...images], { clearProps: 'transform,opacity' });
-        }
+        if (sync.p === 0) gsap.set([marker, title].filter(Boolean), { clearProps: 'transform' });
       };
       gsap.to(sync, { ...move, p: on ? 1 : 0, onUpdate: draw, onComplete: done });
+      if (ovOn()) {
+        const ovDone = () => { drawOv(); if (ovs.p === 0) gsap.set([ov.el, ...images], { clearProps: 'transform,opacity' }); };
+        gsap.to(ovs, { duration: still ? 0 : on ? OV_IN : OV_OUT, ease: ease.ov, overwrite: 'auto', p: on ? 1 : 0, onUpdate: drawOv, onComplete: ovDone });
+      }
       if (reveal) {
         gsap.to(text, { ...move, height: on ? 'auto' : 0 });
         gsap.to(text, { ...fade, opacity: on ? 1 : 0 });
@@ -153,7 +164,7 @@ function init() {
     card.addEventListener('focusout', (e) => { if (!card.contains(e.relatedTarget)) play(false); });
 
     // Naar mobiel of terug: inline stijlen weg, zodat de classes en Webflow Interactions weer gelden.
-    canHover.addEventListener('change', () => { gsap.killTweensOf(sync); sync.p = 0; gsap.set(parts, { clearProps: 'all' }); syncOverview(); });
+    canHover.addEventListener('change', () => { gsap.killTweensOf([sync, ovs]); sync.p = 0; ovs.p = 0; gsap.set(parts, { clearProps: 'all' }); syncOverview(); });
   });
 }
 
