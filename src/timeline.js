@@ -11,7 +11,8 @@
 //
 // Desktop (≥ 992 px): voortgang p = actieve slide + inscroll-voortgang (0 → 1 terwijl de lijn zelf van
 // 85 % naar 50 % van het scherm komt). Na een klik loopt het actieve deel in 750 ms naar de nieuwe slide.
-// Lijnstuk k vult clamp(p − k, 0, 1); stap k is bereikt bij p ≥ k. Swiper krijgt ruimte achter de
+// Lijnstuk k vult clamp(p − k, 0, 1); stap k is bereikt bij p ≥ k én k ≤ de actieve slide (bij laden dus
+// alleen stap 1 blauw, ook al loopt de lijn al naar stap 2). Swiper krijgt ruimte achter de
 // laatste slide, zodat elke stap links kan staan (en elk streepje een stap is). Die ruimte wordt opnieuw
 // berekend bij elke maatwijziging: lettertype geladen, slides of slider van maat, smal → breed.
 // is-passed (Webflow fadet het kaartje uit) hangt af van waar het kaartje nu staat, niet van de actieve
@@ -71,7 +72,9 @@
     const ease = gsap ? easeFor(gsap) : null;
     // lead 1: de lijn loopt één stap vóór de actieve slide (inscrollen bij laden). Na de eerste bediening
     // (klik, toets, pijl, streepje, slepen) lead 0: de lijn eindigt bij de actieve slide = de stap links.
-    const state = { active: 0, lead: 1 };
+    // target = de slide waar Swiper staat (of heen gaat). Blauw is alleen tot en met die stap, ook als de lijn
+    // bij laden al naar de volgende loopt: er is altijd maar één actieve stap (ticket 1244r2tjf8m, 30-11).
+    const state = { active: 0, lead: 1, target: 0 };
     let swiper = null;
     let queued = false;
     let fitQueued = false;
@@ -145,7 +148,7 @@
       const p = clamp(state.active + state.lead * scrollIn(), 0, parts.length - 1);
       parts.forEach((part, k) => {
         if (part.fill) part.fill.style.transform = 'scaleX(' + clamp(p - k, 0, 1) + ')';
-        mark(part, p >= k - 0.001);
+        mark(part, p >= k - 0.001 && k <= state.target + 0.001);
       });
     }
 
@@ -207,6 +210,7 @@
         swiper.wrapperEl.style.transform = '';
       }
       if (!gsap || !gsap.isTweening(state)) state.active = DESKTOP.matches ? swiper.activeIndex : 0;
+      state.target = DESKTOP.matches ? swiper.activeIndex : 0;
       if (bound) setA11y();
       if (!DESKTOP.matches) parts.forEach((part) => { part.hover = false; });
       markPassed();
@@ -221,6 +225,7 @@
 
     function onSlide() {
       const to = swiper.activeIndex;
+      state.target = to;
       if (DESKTOP.matches) dropLead();
       markPassed();
       if (gsap && !REDUCE.matches) {
