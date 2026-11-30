@@ -24,7 +24,7 @@ function holdLinks(nav, from) {
   const ORIGIN_KEY = 'pms-vt-origin'; // pagina met de kaart of slide waar de productpagina vandaan kwam (terugvlucht)
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const supported = 'onpagereveal' in window && 'CSSViewTransitionRule' in window;
-  const P = (window.pmsVT = { version: '1.103.0' });
+  const P = (window.pmsVT = { version: '1.104.0' });
 
   // Adressen met en zonder taalvoorvoegsel (/products/x, /nl/products/x, /de/products/x), op elk domein
   const PATH = /^(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/products(?:\/([a-z0-9-]+))?\/?$/;
@@ -101,6 +101,18 @@ html.vt-nofly::view-transition-old(vt-edge-l) { animation: vt-out 250ms var(--vt
 html.vt-returning .is-vt-active :is(.card_mineral_content, .mineral-slide_content) { animation: vt-up 750ms var(--vt-text) var(--vt-dur) both; }
 html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_number) { opacity: 1 !important; visibility: visible !important; }
 `;
+  // Terugvlucht op komst (de productpagina heeft de overdracht net klaargezet): eerste beeld pas als #main er is, anders
+  // is de pagina bij een verse load nog te kort en staan de slides nog niet in de pagina (Home, Contact). Alleen dan,
+  // zodat een gewoon bezoek niet wacht; pagina's die dit al vast in hun head hebben krijgen hem niet dubbel.
+  const coming = safeJSON(localStorage.getItem(KEY));
+  if (coming.back && Date.now() - coming.at < 10000 && document.getElementById('main') === null && !document.querySelector('link[rel="expect"]')) {
+    const ex = document.createElement('link');
+    ex.rel = 'expect';
+    ex.href = '#main';
+    ex.setAttribute('blocking', 'render');
+    document.head.append(ex);
+  }
+
   const style = document.createElement('style');
   style.id = 'pms-page-transition';
   style.textContent = css;
@@ -181,7 +193,9 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     const all = [...document.querySelectorAll('.mineral-slide_wrap')];
     const ok = s => {
       if (!s || slideSlug(s) !== slug) return false;
-      if (s.closest('[data-quote-slider]') && !s.classList.contains('is-active')) return false;
+      // Offerteslider: alleen de actieve slide (zolang het sliderscript nog niet liep, bij een verse load: de zichtbare)
+      const box = s.closest('[data-quote-slider]');
+      if (box && !s.classList.contains('is-active') && box.querySelector('.mineral-slide_wrap.is-active')) return false;
       return inView(s.querySelector('.mineral-slide_visual img') || s);
     };
     const slide = ok(all[idx]) ? all[idx] : all.find(ok);
@@ -341,6 +355,13 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     name(document.querySelector('[data-nav="component"]'), 'vt-nav');
     html.style.setProperty('--vt-border', getComputedStyle(p.frame).borderTopColor);
   }
+  // Opruimen in de hele pagina: de slider maakt bij een verse load pas ná de vlucht zijn lus-kopieën, en die nemen de
+  // tijdelijke namen, klassen en stijlen van de slide mee (dan gaf de volgende overgang dubbele namen)
+  function sweep(keepActive) {
+    for (const el of document.querySelectorAll('[style*="view-transition-name"]')) if (/^vt-/.test(el.style.viewTransitionName)) el.style.viewTransitionName = '';
+    for (const el of document.querySelectorAll('.vt-inline')) { el.classList.remove('vt-inline'); el.style.alignSelf = ''; }
+    for (const el of document.querySelectorAll('.mineral-slide_wrap.is-vt-active')) { el.style.pointerEvents = ''; if (!keepActive) el.classList.remove('is-vt-active'); }
+  }
   function clearNames() {
     for (const el of named) { el.style.viewTransitionName = ''; if (el.classList.contains('vt-inline')) { el.classList.remove('vt-inline'); el.style.alignSelf = ''; } }
     named = [];
@@ -468,6 +489,7 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
       else stoneEl = makeClone(img, hand.stone.src, hand.stone.aspect);
     }
     localStorage.setItem(KEY, JSON.stringify(hand));
+    sweep();
     nameParts(parts, stoneEl);
     if (parts.slide && parts.formula && parts.formula.tagName === 'SPAN') tightText(parts.formula);
     // Kaarttekst los van het kader: rekt niet mee met het groeiende kader, vervaagt rustig op zijn plek
@@ -612,9 +634,11 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
       if (parts.card) restoreCard(parts.card);
       else if (parts.item) parts.item.style.pointerEvents = '';
       html.classList.remove('vt-spin');
+      sweep(true); // namen van lus-kopieën; de klasse voor de tekst-animatie blijft tot hieronder
       setTimeout(() => {
         html.classList.remove('vt-arriving', 'vt-returning');
         if (parts.item) parts.item.classList.remove('is-vt-active');
+        sweep();
       }, 1500);
     });
   });
