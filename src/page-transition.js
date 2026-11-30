@@ -1,8 +1,8 @@
 // Paginaovergangen (View Transitions tussen pagina's): mineralenkaart ↔ productpagina (eerste blok) en een rustige
 // overgang tussen alle andere pagina's (tweede blok). Kaart → productpagina vanaf elke productkaart: het raster op
 // /products (heen en terug), Card Mineral elders (Minerals Overview op de industriepagina's), Home (Mineral Slide ›
-// mineral-slide_link) en Contact ("View product" in de offerteslider). Terug (browserknop) vliegt de kaart naar zijn
-// plek op /products en op de pagina met de Card Mineral waar je vandaan kwam; naar Home en Contact rustig.
+// mineral-slide_link) en Contact ("View product" in de offerteslider). Terug (browserknop) naar de pagina van
+// herkomst vliegt de kaart terug naar zijn plek, overal (raster, industriepagina, Home-sliders, offerteslider).
 // Laden als gewoon script in de <head> van elke pagina (site-breed, niet defer/async): pagereveal moet luisteren vóór
 // het eerste beeld. Op /products en het Minerals-sjabloon staat daarnaast <link rel="expect" href="#main" blocking="render">.
 // Besluit en metingen: PMS-repo decisions/components/kaart-naar-product.md (prototype: prototypes/kaart-naar-product).
@@ -21,10 +21,10 @@ function holdLinks(nav, from) {
   const html = document.documentElement;
   const KEY = 'pms-vt-handoff';
   const SCROLL_KEY = 'pms-vt-grid-scroll';
-  const ORIGIN_KEY = 'pms-vt-origin'; // pagina met de Card Mineral waar de productpagina vandaan kwam (terugvlucht)
+  const ORIGIN_KEY = 'pms-vt-origin'; // pagina met de kaart of slide waar de productpagina vandaan kwam (terugvlucht)
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const supported = 'onpagereveal' in window && 'CSSViewTransitionRule' in window;
-  const P = (window.pmsVT = { version: '1.101.0' });
+  const P = (window.pmsVT = { version: '1.103.0' });
 
   // Adressen met en zonder taalvoorvoegsel (/products/x, /nl/products/x, /de/products/x), op elk domein
   const PATH = /^(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/products(?:\/([a-z0-9-]+))?\/?$/;
@@ -86,9 +86,19 @@ html.vt-spin::view-transition-old(vt-stone) { z-index: 1; animation: vt-out 300m
 /* Alleen de levende nieuwe nav: die begint in de stand van de oude en groeit/krimpt mee (navFrom hieronder); de oude
    als beeld erbij gaf twee logo's (ingeklapt en vol) over elkaar */
 ::view-transition-old(vt-nav) { animation: none; opacity: 0; }
+/* Terugvlucht zonder doel (slide niet op zijn plek, bijv. Home opnieuw geladen en de slider nog niet opgebouwd): wat
+   meevloog vervaagt op zijn plek in plaats van even te blijven hangen */
+html.vt-nofly::view-transition-old(vt-stone),
+html.vt-nofly::view-transition-old(vt-formula),
+html.vt-nofly::view-transition-old(vt-num),
+html.vt-nofly::view-transition-old(vt-thumbs),
+html.vt-nofly::view-transition-old(vt-edge-t),
+html.vt-nofly::view-transition-old(vt-edge-r),
+html.vt-nofly::view-transition-old(vt-edge-b),
+html.vt-nofly::view-transition-old(vt-edge-l) { animation: vt-out 250ms var(--vt-exit) both; }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-up { from { opacity: 0; translate: 0 1.25rem; } }
-html.vt-returning .is-vt-active .card_mineral_content { animation: vt-up 750ms var(--vt-text) var(--vt-dur) both; }
+html.vt-returning .is-vt-active :is(.card_mineral_content, .mineral-slide_content) { animation: vt-up 750ms var(--vt-text) var(--vt-dur) both; }
 html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_number) { opacity: 1 !important; visibility: visible !important; }
 `;
   const style = document.createElement('style');
@@ -151,15 +161,31 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
       frame = a.closest('[data-quote-slider]');
       slide = frame && [...frame.querySelectorAll('.mineral-slide_wrap.is-active')].find(s => s.dataset.slug === slug && inView(s));
     }
-    const q = s => slide.querySelector(s);
-    const stone = slide && q('.mineral-slide_visual img');
+    const stone = slide && slide.querySelector('.mineral-slide_visual img');
     if (!slide || !frame || !inView(stone || slide)) return null; // kaart niet in beeld: rustige overgang
+    return slidePartsOf(slide, frame, slug);
+  }
+  function slidePartsOf(slide, frame, slug) {
+    const q = s => slide.querySelector(s);
     const f = q('.mineral-slide_formula');
     const num = q('.mineral-slide_number');
     return {
-      slug, frame, stone, content: q('.mineral-slide_content'),
+      slug, frame, item: slide, stone: q('.mineral-slide_visual img'), content: q('.mineral-slide_content'),
       formula: f && (f.querySelector('span') || f), num: num && num.getClientRects().length ? num : null, slide: true,
     };
+  }
+  const slideSlug = s => s.dataset.slug || slugOf((s.querySelector('a.mineral-slide_link') || {}).href || location.href);
+  // Terug op Home of Contact: de slide met deze slug die in beeld is, bij voorkeur dezelfde als bij de klik (idx: plek
+  // tussen alle slides; de slider heeft kopieën van dezelfde slide). Contact: alleen de actieve slide, kader = de kaart.
+  function slideBackParts(slug, idx) {
+    const all = [...document.querySelectorAll('.mineral-slide_wrap')];
+    const ok = s => {
+      if (!s || slideSlug(s) !== slug) return false;
+      if (s.closest('[data-quote-slider]') && !s.classList.contains('is-active')) return false;
+      return inView(s.querySelector('.mineral-slide_visual img') || s);
+    };
+    const slide = ok(all[idx]) ? all[idx] : all.find(ok);
+    return slide ? slidePartsOf(slide, slide.closest('[data-quote-slider]') || slide, slug) : null;
   }
 
   // Het zichtbare deel van een afbeelding met object-fit: contain (kaartvak en productvak hebben een andere
@@ -234,6 +260,12 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     spinHidden.push(layer);
     spinCopy = c;
     return c;
+  }
+  // Terugvlucht naar een draaiende kaart: canvas of reizende steen tijdens de vlucht uit, anders staat de steen dubbel
+  function hideSpin(img) {
+    const cv = img.parentElement && img.parentElement.querySelector('canvas.card-spin_canvas');
+    const stage = img.hasAttribute('data-stone-held') && document.querySelector('.stone-travel_stage');
+    for (const el of [cv, stage]) if (el) { el.style.visibility = 'hidden'; spinHidden.push(el); }
   }
   function removeFrameCopy() {
     for (const el of spinHidden) el.style.visibility = '';
@@ -416,8 +448,8 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     else if (pageKind() === 'detail' && backToOrigin(e, url)) { parts = detailParts(); back = true; }
     else if (slugOf(url)) {
       parts = cardParts(url); // industriepagina's
+      if (!parts) parts = slideParts(url); // Home, Contact
       if (parts) { loose = true; sessionStorage.setItem(SCROLL_KEY, String(Math.round(scrollY))); }
-      else parts = slideParts(url); // Home, Contact
     }
     if (!parts) return;
     P.flying = url; // de rustige overgang (tweede blok) doet dan niets
@@ -425,8 +457,8 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     const nav = document.querySelector('[data-nav="component"]');
     const hand = { slug: parts.slug, at: Date.now(), clickAbs: P.clickAbs || 0, frame: rectOf(parts.frame), stone: null,
       navS: nav ? parseFloat(getComputedStyle(nav).getPropertyValue('--nav--scrolled')) || 0 : 0 };
-    if (loose) hand.from = pathOf(location.href);
-    if (back) hand.back = true;
+    if (loose) { hand.from = pathOf(location.href); if (parts.slide) hand.idx = [...document.querySelectorAll('.mineral-slide_wrap')].indexOf(parts.item); }
+    if (back) { hand.back = true; hand.idx = safeJSON(sessionStorage.getItem(ORIGIN_KEY)).idx; }
     let stoneEl = null;
     if (parts.stone && parts.stone.naturalWidth) {
       const img = parts.stone;
@@ -511,7 +543,7 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
   addEventListener('pagereveal', e => {
     padNumbers();
     clearSlow();
-    html.classList.remove('vt-leaving', 'vt-arriving', 'vt-returning', 'vt-spin');
+    html.classList.remove('vt-leaving', 'vt-arriving', 'vt-returning', 'vt-spin', 'vt-nofly');
     leaving = false;
     P.flying = null;
     const h = safeJSON(localStorage.getItem(KEY));
@@ -521,7 +553,8 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     if (vt && h.slug && Date.now() - h.at < 10000) {
       if (pageKind() === 'grid') restoreGridScroll();
       if (h.back && !pageKind()) restoreGridScroll();
-      parts = pageKind() === 'detail' ? detailParts() : pageKind() === 'grid' ? gridParts(h.slug) : h.back ? looseParts(h.slug) : null;
+      parts = pageKind() === 'detail' ? detailParts() : pageKind() === 'grid' ? gridParts(h.slug)
+        : h.back ? (h.idx != null && slideBackParts(h.slug, h.idx)) || looseParts(h.slug) : null;
       if (parts && parts.card) {
         const r = parts.card.getBoundingClientRect();
         if (r.bottom <= 0 || r.top >= innerHeight) parts = null; // kaart niet in beeld: gewone overvloeier
@@ -539,15 +572,22 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     // Herkomst voor de terugvlucht; met de browserknop terug op deze pagina (ook als hij opnieuw laadt) blijft hij staan
     const traverse = e.persisted || (window.navigation && navigation.activation && navigation.activation.navigationType === 'traverse');
     if (pageKind() === 'detail' && (!traverse || (parts && h.from))) {
-      if (parts && h.from) sessionStorage.setItem(ORIGIN_KEY, JSON.stringify({ path: h.from, slug: h.slug }));
+      if (parts && h.from) sessionStorage.setItem(ORIGIN_KEY, JSON.stringify({ path: h.from, slug: h.slug, idx: h.idx }));
       else sessionStorage.removeItem(ORIGIN_KEY);
     }
-    if (!parts) return;
+    if (!parts) {
+      // Terugvlucht zonder doel: waarom (voor metingen)
+      if (vt && h.back) { html.classList.add('vt-nofly'); vt.finished.finally(() => html.classList.remove('vt-nofly')); }
+      if (vt && h.back) P.miss = { persisted: e.persisted, idx: h.idx, slides: [...document.querySelectorAll('.mineral-slide_wrap')].filter(s => slideSlug(s) === h.slug).map(s => { const r = (s.querySelector('.mineral-slide_visual img') || s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), s.className.includes('is-active')]; }) };
+      return;
+    }
 
     const dur = flightDuration(h.frame, rectOf(parts.frame));
     html.style.setProperty('--vt-dur', dur + 'ms');
     const stoneEl = h.stone && parts.stone ? makeClone(parts.stone, h.stone.src, h.stone.aspect) : null;
+    if (stoneEl && parts.slide) hideSpin(parts.stone);
     nameParts(parts, stoneEl);
+    if (parts.slide && parts.formula && parts.formula.tagName === 'SPAN') tightText(parts.formula);
     // Videobeeld → foto alleen als de foto bij het eerste beeld al te tekenen is. In WebKit is hij dat vaak nog niet en
     // tekent de overgang hem ook later niet (gemeten: de steen vervaagde naar niets); dan vliegt het videobeeld de hele weg.
     const photoReady = !!stoneEl && stoneEl.complete && stoneEl.naturalWidth > 0;
@@ -560,15 +600,17 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     } else {
       html.classList.add('vt-returning');
       if (parts.item) parts.item.classList.add('is-vt-active');
-      parts.card.style.pointerEvents = 'none'; // geen hover terwijl de steen terugvliegt
-      if (!e.persisted) finishGridIX3(parts.card.closest('.minerals-grid_list, .minerals-grid_wrap'));
+      (parts.card || parts.item).style.pointerEvents = 'none'; // geen hover terwijl de steen terugvliegt
+      if (!e.persisted && parts.card) finishGridIX3(parts.card.closest('.minerals-grid_list, .minerals-grid_wrap'));
     }
     P.arrival = { dur: Math.round(dur), stone: !!stoneEl, photoReady, spin: !!h.spin, wait: h.clickAbs ? Math.round(performance.timeOrigin + performance.now() - h.clickAbs) : 0 };
     vt.finished.finally(() => {
       clearNames();
       removeClone();
+      removeFrameCopy(); // draaiende steen weer aan (terug op Home)
       if (pageKind() === 'detail') prepareClone(parts.stone); // klaar voor de weg terug
       if (parts.card) restoreCard(parts.card);
+      else if (parts.item) parts.item.style.pointerEvents = '';
       html.classList.remove('vt-spin');
       setTimeout(() => {
         html.classList.remove('vt-arriving', 'vt-returning');
