@@ -13,6 +13,9 @@
 //     [data-quote-link] a                       "View product" → /products/<slug>
 //     [data-quote-add][hidden] button           "Add to quote": zet het mineraal in beeld aan/uit (aria-pressed),
 //                                               gekozen = "Added ✓". Zonder script verborgen.
+//     [data-quote-count] p                      teller "01 ╱ 17" (span.quote-slider_count_current · slash · sr-only "of" ·
+//                                               span.quote-slider_count_total); het script zet hem met de knoppen
+//                                               ([data-quote-link]) in de bedieningsrij naast de pijlen (ticket 1244r2th54p)
 //   [data-quote-picks][hidden]                  boven het formulier: ul met één sjabloon-li [data-quote-pick]
 //     [data-quote-pick-name] · button[data-quote-pick-remove]   per gekozen mineraal een label met kruisje
 //   input[data-quote-product]                   verborgen veld "Product": "Naam (graad); Naam (graad)"
@@ -30,11 +33,11 @@
   const TEXT = {
     en: {
       prefix: 'Request a quote for', add: 'Add to quote', added: 'Added ✓', and: 'and', list: 'Selected minerals',
-      addLabel: (n) => `Add ${n} to quote`, remove: (n) => `Remove ${n}`, view: (n) => `View product: ${n}`,
+      of: 'of', addLabel: (n) => `Add ${n} to quote`, remove: (n) => `Remove ${n}`, view: (n) => `View product: ${n}`,
     },
     nl: {
       prefix: 'Vraag een offerte aan voor', add: 'Toevoegen aan offerte', added: 'Toegevoegd ✓', and: 'en', list: 'Gekozen mineralen',
-      addLabel: (n) => `${n} toevoegen aan offerte`, remove: (n) => `${n} verwijderen`, view: (n) => `Bekijk product: ${n}`,
+      of: 'van', addLabel: (n) => `${n} toevoegen aan offerte`, remove: (n) => `${n} verwijderen`, view: (n) => `Bekijk product: ${n}`,
     },
   };
   const T = TEXT[lang] || TEXT.en;
@@ -412,6 +415,28 @@
       if ('ResizeObserver' in window) new ResizeObserver(() => { if (title.clientWidth !== w) { w = title.clientWidth; fit(); } }).observe(title);
     }
 
+    // Teller "01 ╱ 17" in plaats van de streepjes, en teller + knoppen in de bedieningsrij naast de pijlen
+    // (ticket 1244r2th54p). Past de rij niet, dan gaan de knoppen in de CSS naar een eigen regel (flex-wrap).
+    function placeControls(swiper) {
+      const controls = card.querySelector('.slider_controls');
+      if (!controls) return;
+      const count = section.querySelector('[data-quote-count]');
+      if (count) {
+        const pad = (n) => String(n).padStart(2, '0');
+        const cur = count.querySelector('.quote-slider_count_current');
+        const tot = count.querySelector('.quote-slider_count_total');
+        const of = count.querySelector('[data-quote-count-of]');
+        if (of) of.textContent = ` ${T.of} `;
+        if (tot) tot.textContent = pad(wraps.length || swiper.slides.length);
+        const set = () => { if (cur) cur.textContent = pad((swiper.realIndex ?? swiper.activeIndex) + 1); };
+        set();
+        swiper.on('slideChange', set);
+        controls.append(count); // CSS toont de teller alleen in de bedieningsrij (Webflow publiceert geen hidden)
+      }
+      const actions = section.querySelector('[data-quote-link]');
+      if (actions && card.contains(actions)) controls.append(actions);
+    }
+
     // De Lumos Slider maakt Swiper aan na het laden; wacht tot hij er is.
     let tries = 0;
     (function wait() {
@@ -420,6 +445,7 @@
         if (reduce.matches) swiper.params.speed = 0; // minder beweging: direct wisselen
         update(swiper);
         swiper.on('slideChange', () => update(swiper));
+        placeControls(swiper);
         // 15 streepjes zijn 15 tabstops vóór "View product"; pijlen en pijltoetsen blijven de bediening.
         const quiet = () => card.querySelectorAll('.slider_bullet_item').forEach((el) => el.setAttribute('tabindex', '-1'));
         quiet();
