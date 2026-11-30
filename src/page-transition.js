@@ -1,7 +1,8 @@
 // Paginaovergangen (View Transitions tussen pagina's): mineralenkaart ↔ productpagina (eerste blok) en een rustige
-// overgang tussen alle andere pagina's (tweede blok). Kaart → productpagina ook vanaf een losse mineralenkaart: Home
-// (Featured Minerals Alt, Mineral Slide › mineral-slide_link) en Contact ("View product" in de offerteslider); terug
-// naar die pagina's is de rustige overgang (geen raster om in te landen).
+// overgang tussen alle andere pagina's (tweede blok). Kaart → productpagina vanaf elke productkaart: het raster op
+// /products (heen en terug), Card Mineral elders (Minerals Overview op de industriepagina's), Home (Mineral Slide ›
+// mineral-slide_link) en Contact ("View product" in de offerteslider); terug naar die andere pagina's is de rustige
+// overgang.
 // Laden als gewoon script in de <head> van elke pagina (site-breed, niet defer/async): pagereveal moet luisteren vóór
 // het eerste beeld. Op /products en het Minerals-sjabloon staat daarnaast <link rel="expect" href="#main" blocking="render">.
 // Besluit en metingen: PMS-repo decisions/components/kaart-naar-product.md (prototype: prototypes/kaart-naar-product).
@@ -22,7 +23,7 @@ function holdLinks(nav, from) {
   const SCROLL_KEY = 'pms-vt-grid-scroll';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const supported = 'onpagereveal' in window && 'CSSViewTransitionRule' in window;
-  const P = (window.pmsVT = { version: '1.78.0' });
+  const P = (window.pmsVT = { version: '1.100.0' });
 
   // Adressen met en zonder taalvoorvoegsel (/products/x, /nl/products/x, /de/products/x), op elk domein
   const PATH = /^(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/products(?:\/([a-z0-9-]+))?\/?$/;
@@ -105,7 +106,9 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
   // ---------- Onderdelen die van kaart naar productkop gaan ----------
   function gridParts(slug) {
     const link = [...document.querySelectorAll('.minerals-grid_list .card_mineral_wrap a.clickable_link')].find(a => slugOf(a.href) === slug);
-    const card = link && link.closest('.card_mineral_wrap');
+    return cardOf(link && link.closest('.card_mineral_wrap'), slug);
+  }
+  function cardOf(card, slug) {
     if (!card || !card.getClientRects().length) return null; // weggefilterd
     const q = s => card.querySelector(s);
     return {
@@ -342,6 +345,16 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     return (!m || (+m[1] >= 99 && +m[2] >= 99)) && (!stone || +getComputedStyle(stone).opacity >= 0.98);
   }
 
+  // Card Mineral buiten het raster van /products (Minerals Overview op een industriepagina, Components): dezelfde
+  // vlucht als vanuit het raster, met de aangeklikte kaart (een slug kan er meer dan eens staan)
+  let lastCard = null;
+  function cardParts(url) {
+    const slug = slugOf(url), a = lastCard && lastCard.a;
+    if (!slug || !a || !a.isConnected || Date.now() - lastCard.at > 10000 || slugOf(a.href) !== slug) return null;
+    const card = a.closest('.card_mineral_wrap');
+    return card && inView(card) ? cardOf(card, slug) : null;
+  }
+
   // ---------- Klik op een kaart in het overzicht ----------
   // Klik → de kaart sluit zijn hover (de rest blijft staan) → wissel; de rest vervaagt in de overgang zelf, tegelijk
   // met het vertrek van het kader (één beweging; vervaagde hij vooraf, dan stond het beeld daarna stil zolang de
@@ -349,17 +362,19 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
   let leaving = false, slowTimer = 0;
   const clearSlow = () => { clearTimeout(slowTimer); slowTimer = 0; };
   document.addEventListener('click', e => {
-    if (pageKind() !== 'grid') return;
-    const a = e.target.closest && e.target.closest('.minerals-grid_list .card_mineral_wrap a.clickable_link');
+    const a = e.target.closest && e.target.closest('.card_mineral_wrap a.clickable_link');
     if (!a || !slugOf(a.href) || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const grid = pageKind() === 'grid' && !!a.closest('.minerals-grid_list');
     e.preventDefault();
     if (leaving) return;
     leaving = true;
+    lastCard = grid ? null : { a, at: Date.now() };
     const card = a.closest('.card_mineral_wrap');
     prepareClone(card.querySelector('.card_mineral_image'));
     // Alleen de aangeklikte kaart blijft staan; een net teruggevlogen kaart dimt gewoon mee
     document.querySelectorAll('.is-vt-active').forEach(el => el.classList.remove('is-vt-active'));
-    card.closest('.minerals-grid_item').classList.add('is-vt-active');
+    const item = card.closest('.minerals-grid_item');
+    if (item) item.classList.add('is-vt-active');
     calmCard(card);
     a.blur();
     const t0 = performance.now();
@@ -367,7 +382,8 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
     (function wait() {
       if (atRest(card) || performance.now() - t0 > 600) requestAnimationFrame(() => {
         location.href = a.href;
-        slowTimer = setTimeout(() => html.classList.add('vt-leaving'), 150);
+        // Alleen in het raster: elders is de kaart niet het eerste blok van page_main en zou hij mee vervagen
+        if (grid) slowTimer = setTimeout(() => html.classList.add('vt-leaving'), 150);
       });
       else requestAnimationFrame(wait);
     })();
@@ -385,7 +401,7 @@ html.vt-arriving :is(.product-hero_meta, .product-hero_formula, .product-hero_nu
       parts = gridParts(slugOf(url));
       sessionStorage.setItem(SCROLL_KEY, String(Math.round(scrollY))); // voor de weg terug
     } else if (pageKind() === 'detail' && isGrid(url)) parts = detailParts();
-    else if (!pageKind() && slugOf(url)) parts = slideParts(url); // Home, Contact
+    else if (slugOf(url)) parts = cardParts(url) || slideParts(url); // industriepagina's, Home, Contact
     if (!parts) return;
     P.flying = url; // de rustige overgang (tweede blok) doet dan niets
 
