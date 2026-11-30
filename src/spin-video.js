@@ -24,6 +24,9 @@ export function getSpinVideo(slug, scriptSrc) {
     document.body.appendChild(holder);
   }
   const video = document.createElement('video');
+  // CORS (jsDelivr stuurt access-control-allow-origin: *): canvassen met dit beeld blijven uitleesbaar
+  // (stone-travel.js leest de donkere delen van de steen voor de lichte UI)
+  video.crossOrigin = 'anonymous';
   video.muted = video.loop = video.playsInline = true;
   video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
   video.preload = 'auto';

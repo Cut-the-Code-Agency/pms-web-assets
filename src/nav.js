@@ -442,6 +442,9 @@
       const layers = [];
       let base = null;
       const add = (c, a) => { if (a >= 0.99) base = c.slice(0, 3); else if (a > 0.01) layers.push([c[0], c[1], c[2], a]); };
+      // Bovenste laag van een script dat zelf tekent (de reizende steen op Home, stone-travel.js): [r, g, b, a] of null
+      const top = window.pmsNavTop && window.pmsNavTop(x, y);
+      if (top) add(top, top[3]);
       // Eén element als laag; zet base als het dekkend is (dan stopt het meten).
       // Foto nog niet klaar: telt als donker, en bij de eerste meting wacht het onderdeel erop.
       const notYet = () => { base = SHADE.dark; waiting = true; };

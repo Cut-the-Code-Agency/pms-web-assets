@@ -21,9 +21,14 @@
 // video, zelfde beeld) en geeft het weer terug als je terugscrolt. Bij wisselen draait dan alleen de middelste kaart.
 // Landen: precies op de foto in het landingsvlak (object-fit: contain, vierkant beeld in dezelfde uitsnede).
 // Minder beweging, geen video of geweigerd afspelen: alles blijft zoals Webflow het toont (foto + CSS-mask).
+// Ook in deze bundel (tickets 1244r2th4x6/-4x5/-5au, Aniek): stone-parallax.js (intro-stenen: grotere parallax met
+// naloop, achter de UI, UI licht op de steen; loopt ook als Moving Stone uit staat). De reizende steen zelf: op
+// mobiel parallax in de hero (HERO_PARALLAX_MOBILE) en zachtere naloop; kaderlijn, cijfers en tekst van de hero
+// worden licht getekend waar de steen eronder ligt (de steen ligt zo achter de rand en de tekst).
 
 import { ease, clamp01, lerp, lerpPose, makeLightPainter } from './travel-common.js';
 import { getSpinVideo, hasFrame } from './spin-video.js';
+import { initStoneParallax, paintUi, lightColor, liveLeaves, UI_LINES, UI_TEXTS, MOBILE_MAX as PHONE_MAX } from './stone-parallax.js';
 
 const PARK_SCALE = 0.6; // grootte aan de rechterrand t.o.v. het startvlak
 const PARK_INSIDE = 0.65; // deel van de steen dat aan de rechterrand in beeld blijft
@@ -31,11 +36,15 @@ const PARK_INSIDE_MOBILE = -0.3; // mobiel/tablet: net buiten beeld
 const LAND_START = 0.7; // desktop: landing begint als de landingssectie op deze hoogte van het scherm staat
 const MOBILE_MAX = 991;
 const DAMP = 8; // naloop van de scroll (hoger = strakker)
+const DAMP_PHONE = 4.5; // telefoon (≤ 767): zachter uitlopen
+const HERO_PARALLAX_MOBILE = 0.3; // mobiel/tablet: steen loopt 30 % achter op de hero (70 px per 100 px scroll)
 const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (steen < 1 px van de eindplek)
 
 (() => {
   const script = document.currentScript;
   const cfg = script.dataset;
+  const startParallax = () => { try { initStoneParallax(); } catch (e) { console.error(e); } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startParallax); else startParallax();
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   // hero-stone.js (head van Home) kiest per bezoek de steen: die volgen; zonder draaiende video blijft hij een foto
   const pick = window.pmsHeroStone;
@@ -155,7 +164,7 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
     }
   }
 
-  const progress = { hero: 0, land: 0 };
+  const progress = { hero: 0, land: 0, top: 0 }; // top: gedempte hr.top (parallax op mobiel)
   let first = true;
   const isMobile = () => vw <= MOBILE_MAX;
   function targetsNow() {
@@ -191,17 +200,20 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
 
   function updatePose(dt) {
     const now = targetsNow();
-    const k = first ? 1 : 1 - Math.exp(-dt * DAMP);
+    const k = first ? 1 : 1 - Math.exp(-dt * (vw <= PHONE_MAX ? DAMP_PHONE : DAMP));
     first = false;
-    for (const key of ['hero', 'land']) {
+    now.top = now.hr.top;
+    for (const key of ['hero', 'land', 'top']) {
       progress[key] += (now[key] - progress[key]) * k;
-      if (Math.abs(now[key] - progress[key]) < 1e-4) progress[key] = now[key];
+      if (Math.abs(now[key] - progress[key]) < (key === 'top' ? 0.05 : 1e-4)) progress[key] = now[key];
     }
     // Desktop: vast op zijn plek in beeld zolang de hero scrolt, daarna kleiner aan de rechterrand.
     // Mobiel/tablet: scrolt mee met de hero en gaat naar net buiten beeld rechts.
     const mobile = isMobile();
     const sp = startPose(start.getBoundingClientRect());
     if (!mobile) sp.cy -= now.hr.top;
+    // mobiel: steen loopt achter op de hero (parallax) en volgt de scroll met naloop
+    else sp.cy += progress.top * (1 - HERO_PARALLAX_MOBILE) - now.hr.top;
     const park = { size: sp.size * PARK_SCALE, cy: mobile ? sp.cy : vh / 2, cx: 0 };
     park.cx = vw + park.size * (0.5 - (mobile ? PARK_INSIDE_MOBILE : PARK_INSIDE));
     let pose = lerpPose(sp, park, ease(progress.hero));
@@ -221,6 +233,61 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
   }
 
   const painter = makeLightPainter();
+  // UI (kaderlijn, lijnen tussen de cijfers, cijfers en teksten van hero, intro en de kop van het mineralenblok):
+  // licht waar de steen eronder ligt; dekkende vlakken (opaqueUi) knippen de steen uit, zodat hij erachter ligt
+  const uiLines = [...document.querySelectorAll(UI_LINES)];
+  const uiTexts = liveLeaves(UI_TEXTS);
+  function opaqueUi() {
+    return [...document.querySelectorAll('.home-hero_contain *, .home-intro_contain *')].filter(el => {
+      const c = getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
+      return c && c.length >= 3 && (c.length < 4 || parseFloat(c[3]) > 0.5) && el.offsetWidth > 4 && el.offsetHeight > 4;
+    });
+  }
+  let uiColor = lightColor();
+  // Lichte UI alleen op de donkere delen van de steen (op een glimmend lichter stuk blijft licht onleesbaar):
+  // de steen op 1/4 schaal uitlezen en de dekking vermenigvuldigen met de donkerte. De draaivideo komt met CORS
+  // (spin-video.js), dus het canvas is leesbaar; lukt het niet, dan de vorm van de steen zoals bij de titel.
+  const ui = document.createElement('canvas'), uctx = ui.getContext('2d');
+  const dm = document.createElement('canvas'), dmx = dm.getContext('2d', { willReadFrequently: true });
+  const LUT = new Float32Array(256).map((_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  let readable = true;
+  function darkMask() {
+    if (!readable) return canvas;
+    const w = Math.max(1, Math.round(canvas.width / 4)), h = Math.max(1, Math.round(canvas.height / 4));
+    if (dm.width !== w || dm.height !== h) { dm.width = w; dm.height = h; }
+    dmx.clearRect(0, 0, w, h);
+    dmx.drawImage(canvas, 0, 0, w, h);
+    try {
+      const d = dmx.getImageData(0, 0, w, h), px = d.data;
+      for (let i = 0; i < px.length; i += 4) {
+        if (!px[i + 3]) continue;
+        const L = 0.2126 * LUT[px[i]] + 0.7152 * LUT[px[i + 1]] + 0.0722 * LUT[px[i + 2]];
+        px[i + 3] = Math.round(px[i + 3] * clamp01((0.26 - L) / 0.1));
+      }
+      dmx.putImageData(d, 0, 0);
+      return dm;
+    } catch { readable = false; return canvas; }
+  }
+  // Voor nav.js: de kleur van de steen op een schermpunt (de menubalk wordt licht boven een donkere steen).
+  // Eén verkleinde kopie van de laag per frame, alleen als nav.js meet.
+  const nv = document.createElement('canvas'), nvx = nv.getContext('2d', { willReadFrequently: true });
+  let snap = null, snapFrame = -1, frameNo = 0;
+  window.pmsNavTop = (x, y) => {
+    if (!drawn || handedOff || !readable || stage.style.opacity !== '1') return null;
+    if (snapFrame !== frameNo) {
+      snapFrame = frameNo;
+      const w = Math.max(1, Math.round(canvas.width / 4)), h = Math.max(1, Math.round(canvas.height / 4));
+      if (nv.width !== w || nv.height !== h) { nv.width = w; nv.height = h; }
+      nvx.clearRect(0, 0, w, h);
+      nvx.drawImage(canvas, 0, 0, w, h);
+      try { snap = nvx.getImageData(0, 0, w, h); } catch { readable = false; snap = null; }
+    }
+    if (!snap) return null;
+    const px = Math.floor((x - shift) * dpr / 4), py = Math.floor(y * dpr / 4);
+    if (px < 0 || py < 0 || px >= snap.width || py >= snap.height) return null;
+    const i = (py * snap.width + px) * 4, a = snap.data[i + 3] / 255 * (parseFloat(canvas.style.opacity || '1') || 0);
+    return a > 0.01 ? [snap.data[i], snap.data[i + 1], snap.data[i + 2], a] : null;
+  };
   function paintLights(pose) {
     octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.clearRect(0, 0, overlay.width, overlay.height);
@@ -230,16 +297,42 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
       const r = l.el.getBoundingClientRect();
       return r.right > sb.l && r.left < sb.r && r.bottom > sb.t && r.top < sb.b;
     });
-    if (!hits.length) return;
+    painter.begin();
+    // UI in een eigen laag, afgeknipt op de donkere delen van de steen
+    if (ui.width !== overlay.width || ui.height !== overlay.height) { ui.width = overlay.width; ui.height = overlay.height; }
+    uctx.setTransform(1, 0, 0, 1, 0, 0);
+    uctx.clearRect(0, 0, ui.width, ui.height);
+    uctx.setTransform(dpr, 0, 0, dpr, -shift * dpr, 0);
+    uctx.textBaseline = 'alphabetic';
+    // sb is in laagcoördinaten; de UI staat in schermcoördinaten (laag verschoven met shift tijdens een slidewissel)
+    const uiArea = { l: sb.l + shift, r: sb.r + shift, t: sb.t, b: sb.b };
+    const hasUi = paintUi(uctx, painter, uiArea, uiLines, uiTexts, null);
+    if (!hits.length && !hasUi) return;
     octx.setTransform(dpr, 0, 0, dpr, -shift * dpr, 0);
     octx.textBaseline = 'alphabetic';
-    painter.begin();
     for (const l of hits) { octx.fillStyle = l.color; painter.paint(octx, l); }
     // alleen houden waar de steen is
     octx.globalCompositeOperation = 'destination-in';
     octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.drawImage(canvas, 0, 0);
     octx.globalCompositeOperation = 'source-over';
+    if (hasUi) {
+      // eerst de UI in de eigen kleur op de steen (de steen ligt erachter: donkere letters op lichte delen) ...
+      uctx.setTransform(1, 0, 0, 1, 0, 0);
+      uctx.globalCompositeOperation = 'destination-in';
+      uctx.drawImage(canvas, 0, 0);
+      uctx.globalCompositeOperation = 'source-over';
+      octx.drawImage(ui, 0, 0);
+      // ... dan licht op de donkere delen
+      uctx.clearRect(0, 0, ui.width, ui.height);
+      uctx.setTransform(dpr, 0, 0, dpr, -shift * dpr, 0);
+      paintUi(uctx, painter, uiArea, uiLines, uiTexts, uiColor);
+      uctx.setTransform(1, 0, 0, 1, 0, 0);
+      uctx.globalCompositeOperation = 'destination-in';
+      uctx.drawImage(darkMask(), 0, 0, ui.width, ui.height);
+      uctx.globalCompositeOperation = 'source-over';
+      octx.drawImage(ui, 0, 0);
+    }
   }
 
   // Overdracht aan card-spin.js (zie boven): alleen in een blok met [data-card-spin] en als card-spin geladen is
@@ -267,6 +360,7 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
     const dt = Math.min((t - last) / 1000, 0.1);
     last = t;
     if (document.hidden || !vw) return;
+    frameNo++;
     if (slideAnim && slideAnim.playState === 'finished') { slideAnim.cancel(); slideAnim = null; }
     hookSwipers();
     shift = stageShift();
@@ -304,6 +398,8 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
       if (!block) landing = null; // geen mineralenblok: de steen blijft aan de rechterrand
     }
     aboveEls = cfg.stoneAbove && block ? [...block.querySelectorAll(cfg.stoneAbove)] : [];
+    // dekkende vlakken in de hero en de intro (cijfervakken op mobiel, knoppen): de steen gaat erachter langs
+    aboveEls.push(...opaqueUi());
     if (!block) block = document;
     collect();
     if (!targets.length && landing) landing = null; // de gekozen steen staat niet in het blok: rechterrand
@@ -330,6 +426,7 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
     spin.want('travel', true);
     try { await playing; } catch { claimed = false; stage.remove(); showTargetPhotos(); window.pmsCardSpin?.refresh?.(); return; }
     await document.fonts.ready;
+    uiColor = lightColor();
     // De hero-foto is beeld 0 van de video op exact de startplek: in hetzelfde beeld wisselen, zonder overvloei
     // (twee bijna gelijke beelden die half doorzichtig over elkaar liggen geven een kort lichter moment)
     requestAnimationFrame(frame);

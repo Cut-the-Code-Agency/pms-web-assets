@@ -1,8 +1,9 @@
 // Location Map (Mineral #, levertijd-leadmagnet): kaart met plaatszoeker.
 // Wat IX3 niet kan, doet dit script:
 //   1. De wereldkaart staat in een canvas (zelfde stock-kaart als Network Map) met een camera die kan schuiven en zoomen.
-//   2. Zolang er geen plaats gekozen is, volgt de marker (vizier) de muis langzaam; zonder muis zweeft hij rustig rond.
-//      Coördinaten rechtsonder lopen mee; de tijd linksonder is dan de zeetijd van die lengtegraad.
+//   2. Zolang er geen plaats gekozen is, beweegt de marker (vizier) zelf rustig van een willekeurige plek naar de volgende
+//      (volgt de muis niet; ticket 1244r2th54a). Coördinaten rechtsonder lopen mee; de tijd linksonder is dan de zeetijd
+//      van die lengtegraad. Na een gekozen plaats stopt het zwerven.
 //   3. Zoeken naar steden, dorpen en buurtschappen via Geoapify Address Autocomplete (type=city).
 //      Na een keuze schuift de kaart naar de plaats, landt de marker erop, verschijnt de echte lokale tijd,
 //      worden de verborgen velden (Place, Country, Latitude, Longitude, Timezone) gevuld en gaat stap 2 open.
@@ -15,8 +16,8 @@
 // p[data-location-map-coords]) en .location-map_panel met het formulier [data-location-form]:
 // fieldset[data-location-step="1"] (veld in [data-location-combo], [data-location-dropdown] (zichtbaar met data-open) › ul[data-location-list]
 // › li[data-location-option] als sjabloon, p[data-location-status]) en fieldset[data-location-step="2"].
-// Instellingen op de section (optioneel): data-view (breedte van de uitsnede rond de plaats in graden, standaard 90),
-// data-follow (hoe snel de marker de muis volgt, standaard 0.035).
+// Instellingen op de section (optioneel): data-view (breedte van de uitsnede rond de plaats in graden, standaard 90).
+// (data-follow, het volgen van de muis, bestaat niet meer en wordt genegeerd.)
 // Gebruikt de GSAP die Webflow laadt als die er is; laadt niets zelf.
 
 (() => {
@@ -26,7 +27,6 @@
   const LAT_BOTTOM = -62;
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const hasMouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
   const desktop = matchMedia('(min-width: 992px)');
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const nearLng = (lng, ref) => lng + 360 * Math.round((ref - lng) / 360);
@@ -122,7 +122,6 @@
     // Teksten uit Webflow (vertaalbaar per taal); {q} = zoekterm, {n} = aantal
     const TEXT_NONE = root.dataset.textNoResult || 'No place found for "{q}"';
     const TEXT_RESULTS = root.dataset.textResults || '{n} places found';
-    const FOLLOW = +root.dataset.follow || 0.035;
     const key = (root.dataset.geoapifyKey || '').trim();
     const gsap = window.gsap;
     const animate = !reduced && !!gsap;
@@ -132,12 +131,9 @@
     const size = { W: 0, H: 0, dpr: 1 };
     const cam = { lng: 0, lat: 0, zoom: 1 };
     const marker = { lat: 20, lng: 0, alpha: 0, label: '', labelAlpha: 0 };
-    let mode = 'follow'; // follow | travel | placed
+    let mode = 'wander'; // wander | travel | placed
     let place = null;
-    let pointer = null;
-    let lastPointer = null;
     let visible = false;
-    let wanderT = 0;
     let tl = null;
     let colors = { ocean: '#102641', line: 'rgba(255,255,255,.8)', mark: '#fff', font: 'sans-serif' };
 
@@ -193,7 +189,7 @@
     }
 
     // ---------- Tijd en coördinaten ----------
-    const currentOffset = () => (place && mode !== 'follow' ? place.offset : Math.round(wrapLng(marker.lng) / 15) * 60);
+    const currentOffset = () => (place && mode !== 'wander' ? place.offset : Math.round(wrapLng(marker.lng) / 15) * 60);
     function updateReadouts() {
       if (timeEl) {
         const t = formatTime(currentOffset());
@@ -285,32 +281,52 @@
       render();
     }
 
-    // ---------- Marker volgt de muis ----------
-    function wanderPoint() {
+    // ---------- Marker zwerft ----------
+    // Zolang er geen plaats gekozen is beweegt het vizier zelf van een willekeurige plek naar de volgende, binnen het
+    // vrije deel van de kaart (niet onder het paneel) en steeds een eind verderop: schuiven 1,8–3 s (zacht in en uit,
+    // langer bij een grotere afstand), dan 1,4 s stil. Coördinaten en zeetijd lopen mee (render). Reageert niet op de
+    // muis. Pauzeert buiten beeld en in een verborgen tab; minder beweging: staat stil in het midden.
+    const MOVE_MIN = 1.8;
+    const MOVE_MAX = 3;
+    const HOLD = 1.4;
+    const ease = (t) => 0.5 - Math.cos(Math.PI * t) / 2;
+    let leg = null; // { from, to, dur, t }
+    let rest = HOLD;
+    function nextLeg() {
       const A = freeArea();
-      return { x: A.cx + A.w * 0.3 * Math.sin(wanderT * 0.21), y: A.cy + A.h * 0.25 * Math.sin(wanderT * 0.15 + 1.3) };
+      const here = toScreen(marker);
+      let pt = null;
+      for (let i = 0; i < 12; i++) {
+        pt = { x: A.cx + (Math.random() * 2 - 1) * A.w * 0.4, y: A.cy + (Math.random() * 2 - 1) * A.h * 0.4 };
+        if (Math.hypot(pt.x - here.x, pt.y - here.y) > Math.min(A.w, A.h) * 0.3) break;
+      }
+      const to = fromScreen(pt);
+      const dist = Math.hypot(pt.x - here.x, pt.y - here.y) / Math.max(A.w, A.h);
+      leg = {
+        from: { lat: marker.lat, lng: marker.lng },
+        to: { lat: to.lat, lng: nearLng(to.lng, marker.lng) },
+        dur: MOVE_MIN + (MOVE_MAX - MOVE_MIN) * clamp(dist / 0.8, 0, 1),
+        t: 0,
+      };
     }
     let last = 0;
     function loop(now) {
       requestAnimationFrame(loop);
       const dt = last ? Math.min(now - last, 100) : 16.7;
       last = now;
-      if (mode !== 'follow' || !visible || reduced || !size.W || document.hidden) return;
-      const dr = dt / 16.667;
-      wanderT += dt / 1000;
-      const target = fromScreen(pointer || lastPointer || wanderPoint());
-      const k = 1 - Math.pow(1 - FOLLOW, dr);
-      marker.lng += (nearLng(target.lng, marker.lng) - marker.lng) * k;
-      marker.lat += (target.lat - marker.lat) * k;
+      if (mode !== 'wander' || !visible || reduced || !size.W || document.hidden || marker.alpha < 1) return;
+      const sec = dt / 1000;
+      if (!leg) {
+        rest -= sec;
+        if (rest > 0) return;
+        nextLeg();
+      }
+      leg.t = Math.min(1, leg.t + sec / leg.dur);
+      const k = ease(leg.t);
+      marker.lat = leg.from.lat + (leg.to.lat - leg.from.lat) * k;
+      marker.lng = leg.from.lng + (leg.to.lng - leg.from.lng) * k;
+      if (leg.t >= 1) { leg = null; rest = HOLD; }
       render();
-    }
-    if (hasMouse) {
-      visual.addEventListener('pointermove', (e) => {
-        if (e.pointerType !== 'mouse') return;
-        const r = visual.getBoundingClientRect();
-        pointer = lastPointer = { x: e.clientX - r.left, y: e.clientY - r.top };
-      });
-      visual.addEventListener('pointerleave', () => { pointer = null; });
     }
 
     // ---------- Camera-vlucht ----------

@@ -51,11 +51,19 @@ export function makeLightPainter() {
     return { opacity, clip };
   }
 
-  function paint(ctx, item) {
+  // area (optioneel): { l, t, r, b } in schermpixels; tekst daarbuiten wordt overgeslagen (scheelt werk bij lange
+  // alinea's waar maar een stukje van achter een steen ligt). Zonder area: alles, zoals voorheen.
+  function paint(ctx, item, area) {
     const walker = document.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (item.own && node.parentElement !== item.el) continue; // alleen de eigen tekst van dit element
       const text = node.data;
       if (!text.trim()) continue;
+      if (area) {
+        range.selectNodeContents(node);
+        const nr = range.getBoundingClientRect();
+        if (nr.right < area.l || nr.left > area.r || nr.bottom < area.t || nr.top > area.b) continue;
+      }
       const parent = node.parentElement;
       const ctxInfo = context(parent);
       if (!ctxInfo) continue;
@@ -71,6 +79,7 @@ export function makeLightPainter() {
         range.setEnd(node, i + 1);
         const r = range.getClientRects()[0];
         if (!r || !r.width) continue;
+        if (area && (r.right < area.l || r.left > area.r || r.bottom < area.t || r.top > area.b)) continue;
         if (upper) ch = ch.toUpperCase(); else if (lower) ch = ch.toLowerCase();
         const ascent = ctx.measureText(ch).fontBoundingBoxAscent;
         const c = ctxInfo.clip;

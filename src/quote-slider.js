@@ -18,6 +18,8 @@
 //   input[data-quote-product]                   verborgen veld "Product": "Naam (graad); Naam (graad)"
 //   input[data-quote-grade]                     verborgen veld "Grade": de graden in dezelfde volgorde
 // Niets gekozen → het mineraal in beeld (zoals voorheen). Teksten per taal (html lang): Engels, Nederlands.
+// Naam en graad in de kaart (.mineral-slide_name): dit script laat ze letter voor letter komen en gaan, eerst de naam,
+// dan de graad (ticket 1244r2th54k); alleen de dia in beeld toont ze (ticket 1244r2th5ex). slide-title.js slaat ze over.
 // Zonder data-name valt het script terug op titel + graad uit de kaart. Zonder script: kop
 // "Request a quote for our minerals", knop naar /products, geen "Add to quote", Product leeg.
 
@@ -77,6 +79,10 @@
     if (!card || !swiperEl) return;
     const prefix = TEXT[lang] ? T.prefix : (title && title.getAttribute('data-quote-title')) || T.prefix;
     const formPrefix = TEXT[lang] ? T.prefix : (formTitle && formTitle.getAttribute('data-quote-form-title')) || prefix;
+    // Gegevens per dia vastleggen vóór de naam en graad in letters gesplitst worden (daarna is textContent dubbel).
+    const wraps = [...card.querySelectorAll('.mineral-slide_wrap')];
+    const info = new Map(wraps.map((w) => [w, mineralOf(w)]));
+    const mineral = (w) => (info.has(w) ? info.get(w) : mineralOf(w));
     let last = ''; // tekst achter de prefix in de kop (naam in beeld of de gekozen namen)
     let current = null; // mineraal in beeld
     const picks = []; // gekozen mineralen, in volgorde van kiezen
@@ -154,7 +160,8 @@
     function update(swiper) {
       const slide = swiper.slides[swiper.activeIndex];
       const wrap = slide && (slide.matches('.mineral-slide_wrap') ? slide : slide.querySelector('.mineral-slide_wrap'));
-      const m = mineralOf(wrap);
+      const m = mineral(wrap);
+      cardTo(wrap);
       if (link) {
         link.setAttribute('href', m && m.slug ? `/products/${m.slug}` : '/products');
         if (m) link.setAttribute('aria-label', T.view(m.name));
@@ -253,6 +260,107 @@
         { duration: 750, delay: i * step, easing: IN, fill: 'backwards' }));
     }
 
+    // Naam en graad in de kaart (ticket 1244r2th54k): bij een wissel komt eerst de naam letter voor letter omhoog in
+    // zijn masker (zoals de kop: 750 ms, 0.75,0,0.5,1, 25 ms na elkaar), de graad pas daarna (450 ms later). Bij weggaan
+    // gaan ze omhoog uit het masker (naam 300 ms, 10 ms na elkaar; graad 200 ms in één keer, snel vertrekkend), de graad dus eerder dan de naam: er is nooit alleen
+    // een graad te zien. Alleen de dia in beeld toont naam en graad (ticket 1244r2th5ex): tijdens slepen en schuiven
+    // staan er geen twee namen naast elkaar (op mobiel liepen ze zonder tussenruimte in elkaar over); de nieuwe komt
+    // als hij de actieve dia is (knop: meteen, slepen: bij loslaten). Bij laden dezelfde volgorde, als de kaart in beeld
+    // komt (trigger zoals de IX3-inlaadanimatie van de kaart: bovenkant op 85 %, letters 0,1 s). Een onderbroken
+    // beweging gaat vanaf de plek waar de letters staan verder (snel klikken). slide-title.js slaat deze namen over
+    // (--slide-split: off). Minder beweging: niets gesplitst, de slider wisselt direct (speed 0).
+    const animated = !reduce.matches && 'animate' in card && 'DOMMatrixReadOnly' in window;
+    const parts = new Map(); // dia → { name: [letters], grade: [letters] }
+    const DOWN = 'translateY(110%)', UP = 'translateY(-110%)', REST = 'translateY(0)';
+    if (animated) wraps.forEach((w) => {
+      const box = w.querySelector('.mineral-slide_name');
+      if (!box) return;
+      box.style.setProperty('--slide-split', 'off');
+      const split = (el) => {
+        const text = el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+        if (!text) return [];
+        const sr = document.createElement('span');
+        sr.className = 'u-sr-only';
+        sr.textContent = text;
+        const vis = letters(text);
+        el.replaceChildren(sr, vis);
+        return [...vis.querySelectorAll('[data-quote-char]')];
+      };
+      const name = split(box.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4'));
+      const grade = split(box.querySelector(':scope > :not(h1):not(h2):not(h3):not(h4)'));
+      [...name, ...grade].forEach((c) => { c.style.transform = DOWN; });
+      parts.set(w, { name, grade });
+    });
+    // Letters naar een stand, vanaf waar ze nu staan (snel klikken: geen sprongen). Binnenkomen: letters die boven het
+    // masker staan beginnen opnieuw eronder, zodat ze altijd van onder naar boven komen. Weggaan: letters die nog onder
+    // de rustplek staan (nog niet of half binnen) zakken terug in plaats van omhoog door het beeld te schieten.
+    function move(chars, to, opts) {
+      const from = chars.map((c) => getComputedStyle(c).transform);
+      chars.forEach((c, i) => {
+        let f = from[i] === 'none' ? REST : from[i];
+        const y = new DOMMatrixReadOnly(f).m42;
+        let t = to;
+        if (to === REST && y < 0) f = DOWN;
+        if (to === UP && y > 0.5) t = DOWN;
+        c.getAnimations().forEach((a) => a.cancel());
+        c.style.transform = t;
+        c.animate([{ transform: f }, { transform: t }], { duration: opts.duration, easing: opts.easing, delay: opts.delay + i * opts.step, fill: 'backwards' });
+      });
+    }
+    const step = (n, ms, total) => Math.min(ms, total / Math.max(1, n));
+    function showCard(w, delay) {
+      const p = parts.get(w);
+      if (!p) return;
+      move(p.name, REST, { duration: 750, easing: IN, delay, step: step(p.name.length, 25, 600) });
+      move(p.grade, REST, { duration: 750, easing: IN, delay: delay + 450, step: step(p.grade.length, 15, 300) });
+    }
+    function hideCard(w) {
+      const p = parts.get(w);
+      if (!p) return;
+      // De graad gaat als geheel en sneller (200 ms, snel vertrekkend, alle letters tegelijk): zo is hij altijd eerder
+      // weg dan de naam, ook bij een korte naam met een lange graad (Pyrite) die bij het wegschuiven na slepen verder
+      // naar rechts uitsteekt dan de naam.
+      move(p.grade, UP, { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)', delay: 0, step: 0 });
+      move(p.name, UP, { duration: 300, easing: OUT, delay: 0, step: step(p.name.length, 10, 300) });
+    }
+    let shownWrap = null;
+    let revealed = !animated;
+    const activeWrap = () => {
+      const sw = swiperEl.swiper;
+      const s = sw && sw.slides[sw.activeIndex];
+      return (s && (s.matches('.mineral-slide_wrap') ? s : s.querySelector('.mineral-slide_wrap'))) || wraps[0];
+    };
+    function cardTo(w) {
+      if (!revealed || w === shownWrap) return;
+      if (shownWrap) hideCard(shownWrap);
+      shownWrap = w;
+      if (w) showCard(w, 0);
+    }
+    if (animated && parts.size) {
+      const reveal = () => {
+        if (revealed) return;
+        revealed = true;
+        shownWrap = activeWrap();
+        showCard(shownWrap, 100);
+      };
+      // Wachten tot IX3 draait (de embed verbergt de kaart tot html.w-mod-ix3), vangnet 4 s zoals de embed.
+      const whenIx3 = () => {
+        const html = document.documentElement;
+        if (html.classList.contains('w-mod-ix3')) { reveal(); return; }
+        const mo = new MutationObserver(() => { if (html.classList.contains('w-mod-ix3')) { mo.disconnect(); reveal(); } });
+        mo.observe(html, { attributes: true, attributeFilter: ['class'] });
+        window.setTimeout(() => { mo.disconnect(); reveal(); }, 4000);
+      };
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          if (!entries.some((e) => e.isIntersecting)) return;
+          io.disconnect();
+          whenIx3();
+        }, { rootMargin: '0px 0px -15% 0px' });
+        io.observe(card);
+      } else whenIx3();
+    }
+
     // Labels en knop klaarzetten (alleen met script zichtbaar).
     if (template) template.remove();
     if (picksList) picksList.setAttribute('aria-label', T.list);
@@ -264,7 +372,7 @@
 
     // Meteen (vóór Webflow de titel in letters splitst voor de inlaadanimatie) de kop zetten op het
     // eerste mineraal; daarna volgt hij de slider.
-    const first = mineralOf(card.querySelector('.mineral-slide_wrap'));
+    const first = mineral(wraps[0]);
     if (first) {
       current = first;
       last = first.name;
@@ -279,7 +387,7 @@
     // Desktop: kophoogte minstens die van de hoogste losse naam, zodat het formulier niet verspringt bij korte en
     // lange namen (meerdere gekozen mineralen mogen de kop hoger maken). ≤ 991 geen vaste hoogte vanuit het script.
     if (title) {
-      const names = [...new Set([...card.querySelectorAll('.mineral-slide_wrap')].map(nameOf).filter(Boolean))];
+      const names = [...new Set(wraps.map((w) => (mineral(w) || {}).name).filter(Boolean))];
       const fit = () => {
         if (!wide.matches) { title.style.minHeight = ''; return; }
         const probe = title.cloneNode(false);
@@ -309,6 +417,7 @@
     (function wait() {
       const swiper = swiperEl.swiper;
       if (swiper) {
+        if (reduce.matches) swiper.params.speed = 0; // minder beweging: direct wisselen
         update(swiper);
         swiper.on('slideChange', () => update(swiper));
         // 15 streepjes zijn 15 tabstops vóór "View product"; pijlen en pijltoetsen blijven de bediening.
