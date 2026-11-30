@@ -1,4 +1,4 @@
-// Card Primary hover: vierkantje, titel, tekst en (CTA) foto.
+// Card Primary hover: vierkantje, titel, tekst en (CTA, Industry) foto.
 // Gebruikt de GSAP die Webflow zelf laadt (Site settings › GSAP); laadt zelf niets.
 //
 // Webflow-markup (in de component Card Primary):
@@ -25,7 +25,10 @@ const OV_OUT = 0.7;
 
 // Varianten waarin de foto meezoomt. Webflow zet de variant op de kaart als data-wf--card-primary--variant="cta"
 // (naam in kleine letters); oudere publicaties gaven data-wf-variant-state met het variant-id. Beide tellen.
-const ZOOM = { cta: 1.084, '51efa20c-c7be-48fe-973a-11367f19d622': 1.084 }; // CTA
+const ZOOM = { cta: 1.084, '51efa20c-c7be-48fe-973a-11367f19d622': 1.084, // CTA
+  industry: 1.084, 'industry-horizontal-mobile': 1.084 }; // Industry-kaarten (ticket 1244r2th50q)
+// Varianten die bij "minder beweging" niet zoomen (CTA ongewijzigd).
+const NO_ZOOM_REDUCED = ['industry', 'industry-horizontal-mobile'];
 
 function init() {
   const gsap = window.gsap;
@@ -71,7 +74,7 @@ function init() {
     const variant = variantOf(card);
     const clickable = !!card.querySelector('.clickable_wrap a[href], .clickable_wrap button');
     if (!clickable && !hoverWithoutLink.includes(variant)) return;
-    const zoom = ZOOM[variant] || 1;
+    const zoom = reduce.matches && NO_ZOOM_REDUCED.includes(variant) ? 1 : ZOOM[variant] || 1;
     // Ruststand van de titel uit de class (niet uit een GSAP-cache van een eerdere animatie): inline
     // transform even weg en de matrix lezen. Opnieuw bij elke hover die vanuit rust begint (breakpoints).
     let restX = 0;
