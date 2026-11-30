@@ -227,6 +227,9 @@
       geo = { ...c, m, left, top, W, H };
       const box = { left: `${left}px`, top: `${top}px`, width: `${c.iw * m}px`, height: `${c.ih * m}px` };
       Object.assign(img.style, box, { right: 'auto', bottom: 'auto', maxWidth: 'none', objectFit: 'fill' });
+      // De foto staat ingezoomd (breder dan het scherm); "100vw" liet de browser een te klein bestand kiezen.
+      // Vanaf 992 de echte breedte als sizes; ≤ 991 blijft het zoals het was (laadtijd mobiel ongewijzigd).
+      if (!compactMq.matches) { const want = `${Math.ceil(c.iw * m)}px`; if (img.sizes !== want) img.sizes = want; }
       Object.assign(svg.style, box);
       svg.setAttribute('viewBox', `0 0 ${c.iw} ${c.ih}`);
       return true;
