@@ -254,7 +254,10 @@ export function initStoneParallax() {
       if (!h) continue;
       const top = cr.top + s.el.offsetTop; // zonder translate
       const p = clamp01((vh - top) / (vh + h)); // = animation-range: cover
-      const target = s.dir === 'up' ? -2 * s.P * p : s.dir === 'down' ? 2 * s.P * (1 - p) : s.P * (1 - 2 * p);
+      // Onder de knoppen op mobiel (ticket 1244r2tky7g, Rick): ze komen nog van onder, maar zijn eerder bij hun
+      // rustplek vlak onder de knoppen (kwadratisch uitlopen), anders lijken ze bij het blok eronder te horen.
+      const down = vw <= MOBILE_MAX ? (1 - p) * (1 - p) : 1 - p;
+      const target = s.dir === 'up' ? -2 * s.P * p : s.dir === 'down' ? 2 * s.P * down : s.P * (1 - 2 * p);
       if (s.cur === null) s.cur = target;
       else s.cur += (target - s.cur) * k;
       if (Math.abs(target - s.cur) < 0.05) s.cur = target; else moving = true;
