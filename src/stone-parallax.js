@@ -212,7 +212,10 @@ export function initStoneParallax() {
   const overlay = document.createElement('canvas');
   overlay.className = 'stone-parallax_light';
   overlay.setAttribute('aria-hidden', 'true');
-  Object.assign(overlay.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', zIndex: '998', pointerEvents: 'none' });
+  // Niet `fixed` maar in de pagina (ticket 1244r2tky7d, Aniek): iOS Safari schuift de pagina bij snel scrollen al
+  // door voordat dit script tekent; een vaste laag liep dan een paar beelden achter (dubbele lijnen en letters). Nu
+  // staat de laag op de scrollpositie van het moment van tekenen en schuift hij daarna mee met de pagina zelf.
+  Object.assign(overlay.style, { position: 'absolute', left: '0', top: '0', width: '100%', zIndex: '998', pointerEvents: 'none' });
   const mask = document.createElement('canvas');
   const octx = overlay.getContext('2d');
   const mctx = mask.getContext('2d');
@@ -222,6 +225,15 @@ export function initStoneParallax() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     cw = Math.round(window.innerWidth * dpr); ch = Math.round(window.innerHeight * dpr);
     for (const c of [overlay, mask]) { c.width = cw; c.height = ch; }
+    overlay.style.height = `${window.innerHeight}px`;
+  }
+  // Laag op de scrollpositie waarop gemeten en getekend is, nooit voorbij het einde van de pagina
+  let placedY = null;
+  function place(y) {
+    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    y = Math.min(Math.max(0, y), max);
+    if (y !== placedY) { placedY = y; overlay.style.transform = `translate3d(0, ${y}px, 0)`; }
+    return y;
   }
   size();
   window.addEventListener('resize', size);
@@ -295,7 +307,10 @@ export function initStoneParallax() {
     }
     clear();
     if (!geo.length) return;
-    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // gemeten rechthoeken zijn t.o.v. het scherm bij window.scrollY; de laag staat op `y` (kan bij het paginaeinde
+    // lager zijn), dus alles `dy` verschuiven
+    const sy = window.scrollY, dy = sy - place(sy);
+    octx.setTransform(dpr, 0, 0, dpr, 0, dy * dpr);
     octx.textBaseline = 'alphabetic';
     painter.begin();
     let any = false;
@@ -306,7 +321,7 @@ export function initStoneParallax() {
     mctx.setTransform(1, 0, 0, 1, 0, 0);
     mctx.clearRect(0, 0, cw, ch);
     for (const { g, src, op } of geo) {
-      mctx.setTransform(new DOMMatrix().scaleSelf(dpr, dpr).multiplySelf(g.M));
+      mctx.setTransform(new DOMMatrix().scaleSelf(dpr, dpr).translateSelf(0, dy).multiplySelf(g.M));
       mctx.globalAlpha = op;
       mctx.drawImage(src, 0, 0, g.w, g.h);
     }
