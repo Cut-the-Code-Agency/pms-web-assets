@@ -112,9 +112,11 @@ function init() {
       const k = Math.max(w / nw, h / nh);
       return `${(w - nw * k) / 2 + ov.fx * nw * k}px ${(h - nh * k) / 2 + ov.fy * nh * k}px`;
     };
-    // Overzicht vloeit vroeg over in de uitsnede, zodat de grote sprong niet scherp in beeld is.
-    const FADE_FROM = 0.3; // dekkend tot hier
-    const FADE_TO = 0.85; // helemaal weg vanaf hier
+    // Overzicht vloeit over in de uitsnede, maar pas als de uitsnede (schaal sc / S) het hele vak vult:
+    // eerder zie je door het vervagende overzicht de randen van de kleinere uitsnede (ticket 1244r2tky53).
+    // Het hoofdbeeld vult het vak vanaf sc = S, dus vanaf p = (S - 1) / (S · zoom - 1).
+    const FADE_FROM = ov ? Math.min(0.85, Math.max(0.3, (ov.S - 1) / (ov.S * (ZOOM[variant] || 1) - 1))) : 0.3;
+    const FADE_TO = 1; // helemaal weg aan het eind van de zoom
     const ovs = { p: 0 }; // eigen voortgang van het overzicht (eigen tempo)
     const drawOv = () => {
       if (!ovOn()) return;
