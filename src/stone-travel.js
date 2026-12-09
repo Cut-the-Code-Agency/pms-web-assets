@@ -39,6 +39,10 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
 const DAMP_PHONE = 4.5; // telefoon (≤ 767): zachter uitlopen
 const HERO_PARALLAX_MOBILE = 0.3; // mobiel/tablet: steen loopt 30 % achter op de hero (70 px per 100 px scroll)
 const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (steen < 1 px van de eindplek)
+// Desktop, ticket 1244r2th4x6 (Rick, Aniek): de steen loopt aan het begin even mee omhoog met het rijtje intro-stenen,
+// alsof hij erbij hoort, en zakt daarna in een zachte boog terug naar zijn route. Snelheid in schermpx per px scroll
+// (de intro-stenen gaan ±1,1 × de scroll omhoog), afstanden in schermhoogtes. Geen knik: de snelheid loopt zacht op en af.
+const ROW = { speed: 1.1, ramp: 0.12, hold: 0.1, back: 0.8 };
 
 (() => {
   const script = document.currentScript;
@@ -198,6 +202,18 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
     if (clip !== lastClip) { stage.style.clipPath = clip; lastClip = clip; }
   }
 
+  // Hoeveel px de steen boven zijn route staat na s px scroll (zie ROW): optrekken, gelijk oplopen, afremmen
+  // (snelheid trapeziumvormig), daarna smoothstep terug naar 0
+  function rowLift(s) {
+    if (!(s > 0)) return 0;
+    const v = ROW.speed, r = ROW.ramp * vh, h = ROW.hold * vh, top = v * (r + h), s1 = 2 * r + h;
+    if (s < r) return v * s * s / (2 * r);
+    if (s < r + h) return v * r / 2 + v * (s - r);
+    if (s < s1) return top - v * (s1 - s) ** 2 / (2 * r);
+    const t = clamp01((s - s1) / (ROW.back * vh));
+    return top * (1 - t * t * (3 - 2 * t));
+  }
+
   function updatePose(dt) {
     const now = targetsNow();
     const k = first ? 1 : 1 - Math.exp(-dt * (vw <= PHONE_MAX ? DAMP_PHONE : DAMP));
@@ -225,6 +241,7 @@ const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (
       }
       pose = lerpPose(pose, to, ease(progress.land));
     }
+    if (!mobile) pose = { ...pose, cy: pose.cy - rowLift(-now.hr.top) * (1 - ease(progress.land)) };
     // Geland in een vlak dat zelf doorzichtig is (niet-actieve kaart 0.7): steen even doorzichtig
     const landOp = now.target ? parseFloat(getComputedStyle(now.target.el).opacity) : 1;
     const op = String(+(1 - ease(progress.land) * (1 - landOp)).toFixed(3));
