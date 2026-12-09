@@ -194,21 +194,32 @@
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       return (parseFloat(getComputedStyle(contain).paddingTop) || 0) + 0.5 * rem;
     }
+    // Wereldkaart ≤ 991: altijd de hele wereld over de breedte (Figma mobiel: Services en About tonen de hele wereld),
+    // gecentreerd in de ruimte boven de tekst van de dia. Geldt voor elke World-kaart, zonder instelling (2026-12-09).
+    const WORLD_LAT = [84, -57]; // noordkust Groenland tot Kaap Hoorn
+    function freeHeight(H) {
+      const ct = wrap.closest('.story-slide_wrap')?.querySelector('.story-slide_contain');
+      if (!ct) return H;
+      const t = ct.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
+      return t > H * 0.35 && t < H ? t : H;
+    }
     function layout() {
       const now = pick();
       if (now !== img) { img = now; now.after(svg); svg.after(hud); }
       const c = calibrate();
       const W = wrap.clientWidth, H = wrap.clientHeight;
       if (!W || !H || !c.iw) return false;
-      const viewStr = (compactMq.matches && wrap.dataset.mapViewCompact) || wrap.dataset.mapView || img.dataset.mapView || '';
+      const worldCompact = compactMq.matches && img.classList.contains('map_img-world');
+      const viewStr = worldCompact ? `${c.b[0]} ${WORLD_LAT[0]} ${c.b[2]} ${WORLD_LAT[1]}`
+        : (compactMq.matches && wrap.dataset.mapViewCompact) || wrap.dataset.mapView || img.dataset.mapView || '';
       const v = nums(viewStr);
-      const fit = (wrap.dataset.mapFit || img.dataset.mapFit || 'cover').trim().toLowerCase();
+      const fit = worldCompact ? 'contain' : (wrap.dataset.mapFit || img.dataset.mapFit || 'cover').trim().toLowerCase();
       let m, left, top;
       if (v.length === 4) {
         const vx0 = (v[0] - c.b[0]) * c.kx, vx1 = (v[2] - c.b[0]) * c.kx;
         const vy0 = (c.b[1] - v[1]) * c.ky, vy1 = (c.b[1] - v[3]) * c.ky;
         const vw = vx1 - vx0, vh = vy1 - vy0;
-        const bh = band() || H;
+        const bh = worldCompact ? freeHeight(H) : band() || H;
         m = fit === 'contain' ? Math.min(W / vw, bh / vh) : Math.max(W / vw, bh / vh);
         left = W / 2 - ((vx0 + vx1) / 2) * m;
         top = bh / 2 - ((vy0 + vy1) / 2) * m;
@@ -231,7 +242,8 @@
       // Boven 1440 de echte breedte als sizes; tot en met 1440 blijft 100vw, zodat laptops, mobiel
       // en PageSpeed (meet op 1350) hetzelfde bestand laden als voorheen (ticket 1244r2th599).
       if (window.innerWidth > 1440) { const want = `${Math.ceil(c.iw * m)}px`; if (img.sizes !== want) img.sizes = want; }
-      Object.assign(svg.style, box);
+      // overflow inline: Webflow's svg:not(:root){overflow:hidden} wint van .map_svg; het raster loopt buiten de foto door.
+      Object.assign(svg.style, box, { overflow: 'visible' });
       svg.setAttribute('viewBox', `0 0 ${c.iw} ${c.ih}`);
       return true;
     }
@@ -318,14 +330,19 @@
       gGrid.innerHTML = ''; lines = { v: [], h: [] };
       if (grid.length < 2) return;
       const [dLon, dLat, lon0 = 0, lat0 = 0] = grid;
-      for (let lng = lon0 + Math.ceil((geo.b[0] - lon0) / dLon) * dLon; lng <= geo.b[2]; lng += dLon) {
+      // Over de hele kaart, ook buiten de foto (wereldkaart ≤ 991 staat kleiner dan de dia: raster loopt door op navy).
+      const x0 = Math.min(0, -geo.left / geo.m), x1 = Math.max(geo.iw, (geo.W - geo.left) / geo.m);
+      const y0 = Math.min(0, -geo.top / geo.m), y1 = Math.max(geo.ih, (geo.H - geo.top) / geo.m);
+      const lngMin = geo.b[0] + x0 / geo.kx, lngMax = geo.b[0] + x1 / geo.kx;
+      const latMax = geo.b[1] - y0 / geo.ky, latMin = geo.b[1] - y1 / geo.ky;
+      for (let lng = lon0 + Math.ceil((lngMin - lon0) / dLon) * dLon; lng <= lngMax; lng += dLon) {
         const l = document.createElementNS(NS, 'line'); const x = ix(lng);
-        for (const [k, v] of [['x1', x], ['x2', x], ['y1', 0], ['y2', geo.ih], ['class', 'map-line map-v']]) l.setAttribute(k, v);
+        for (const [k, v] of [['x1', x], ['x2', x], ['y1', y0], ['y2', y1], ['class', 'map-line map-v']]) l.setAttribute(k, v);
         gGrid.appendChild(l); lines.v.push({ el: l, x });
       }
-      for (let lat = lat0 + Math.floor((geo.b[1] - lat0) / dLat) * dLat; lat >= geo.b[3]; lat -= dLat) {
+      for (let lat = lat0 + Math.floor((latMax - lat0) / dLat) * dLat; lat >= latMin; lat -= dLat) {
         const l = document.createElementNS(NS, 'line'); const y = iy(lat);
-        for (const [k, v] of [['y1', y], ['y2', y], ['x1', 0], ['x2', geo.iw], ['class', 'map-line map-h']]) l.setAttribute(k, v);
+        for (const [k, v] of [['y1', y], ['y2', y], ['x1', x0], ['x2', x1], ['class', 'map-line map-h']]) l.setAttribute(k, v);
         gGrid.appendChild(l); lines.h.push({ el: l, y });
       }
     }
@@ -452,6 +469,7 @@
         const cost = (r) => 10 * ((r.left < view.left + 8 || r.right > view.right - 8 || r.top < view.top + 8 ? 1 : 0)
           + others.filter((o) => hit(r, o, 4)).length + taken.filter((t) => hit(r, t, 4)).length + blocks.filter((b) => hit(r, b, 4)).length)
           + (r.left < ax && r.right > ax ? 1 : 0) + (r.top < ay && r.bottom > ay ? 1 : 0);
+        p.label.style.translate = '';
         let best = null;
         for (const c of CORNERS) {
           p.label.classList.remove('is-left', 'is-up'); p.label.classList.add(...c);
@@ -460,7 +478,12 @@
           if (!k) break;
         }
         p.label.classList.remove('is-left', 'is-up'); p.label.classList.add(...best.c);
-        taken.push(best.r);
+        // Past de naam in geen hoek binnen beeld (smal scherm), dan schuift hij opzij tot 16 px van de rand (2026-12-09).
+        const PAD = 16; let dx = 0;
+        if (best.r.right > view.right - PAD) dx = view.right - PAD - best.r.right;
+        if (best.r.left + dx < view.left + PAD) dx = view.left + PAD - best.r.left;
+        if (dx) p.label.style.translate = `${dx.toFixed(1)}px 0`;
+        taken.push(p.label.getBoundingClientRect());
       });
     }
     function setActive(p) {
