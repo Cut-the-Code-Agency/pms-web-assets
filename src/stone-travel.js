@@ -39,10 +39,6 @@ const DAMP = 8; // naloop van de scroll (hoger = strakker)
 const DAMP_PHONE = 4.5; // telefoon (≤ 767): zachter uitlopen
 const HERO_PARALLAX_MOBILE = 0.3; // mobiel/tablet: steen loopt 30 % achter op de hero (70 px per 100 px scroll)
 const HANDOFF = 0.98; // landing zo ver dat card-spin.js het tekenen overneemt (steen < 1 px van de eindplek)
-// Desktop, ticket 1244r2th4x6 (Rick, Aniek): de steen loopt aan het begin even mee omhoog met het rijtje intro-stenen,
-// alsof hij erbij hoort, en zakt daarna in een zachte boog terug naar zijn route. Snelheid in schermpx per px scroll
-// (de intro-stenen gaan ±1,1 × de scroll omhoog), afstanden in schermhoogtes. Geen knik: de snelheid loopt zacht op en af.
-const ROW = { speed: 1.1, ramp: 0.08, hold: 0.22, back: 0.9 };
 
 (() => {
   const script = document.currentScript;
@@ -202,19 +198,6 @@ const ROW = { speed: 1.1, ramp: 0.08, hold: 0.22, back: 0.9 };
     if (clip !== lastClip) { stage.style.clipPath = clip; lastClip = clip; }
   }
 
-  // Na s px scroll (zie ROW): lift = hoeveel px de steen boven zijn route staat (optrekken, gelijk oplopen, afremmen:
-  // snelheid trapeziumvormig; daarna smoothstep terug naar 0); hold = deel van de zakbeweging naar de parkeerplek dat
-  // zolang wordt tegengehouden (1 tijdens het meelopen, daarna zacht naar 0), zodat hij echt even hard gaat als het rijtje
-  function rowLift(s) {
-    if (!(s > 0)) return { lift: 0, hold: 1 };
-    const v = ROW.speed, r = ROW.ramp * vh, h = ROW.hold * vh, top = v * (r + h), s1 = 2 * r + h;
-    if (s < r) return { lift: v * s * s / (2 * r), hold: 1 };
-    if (s < r + h) return { lift: v * r / 2 + v * (s - r), hold: 1 };
-    if (s < s1) return { lift: top - v * (s1 - s) ** 2 / (2 * r), hold: 1 };
-    const t = clamp01((s - s1) / (ROW.back * vh)), back = 1 - t * t * (3 - 2 * t);
-    return { lift: top * back, hold: back };
-  }
-
   function updatePose(dt) {
     const now = targetsNow();
     const k = first ? 1 : 1 - Math.exp(-dt * (vw <= PHONE_MAX ? DAMP_PHONE : DAMP));
@@ -234,8 +217,6 @@ const ROW = { speed: 1.1, ramp: 0.08, hold: 0.22, back: 0.9 };
     const park = { size: sp.size * PARK_SCALE, cy: mobile ? sp.cy : vh / 2, cx: 0 };
     park.cx = vw + park.size * (0.5 - (mobile ? PARK_INSIDE_MOBILE : PARK_INSIDE));
     let pose = lerpPose(sp, park, ease(progress.hero));
-    const row = mobile ? null : rowLift(-now.hr.top);
-    if (row) pose.cy -= (park.cy - sp.cy) * ease(progress.hero) * row.hold;
     if (now.target && progress.land > 0) {
       const to = landPose(now.target);
       if (mobile) {
@@ -244,7 +225,6 @@ const ROW = { speed: 1.1, ramp: 0.08, hold: 0.22, back: 0.9 };
       }
       pose = lerpPose(pose, to, ease(progress.land));
     }
-    if (row) pose = { ...pose, cy: pose.cy - row.lift * (1 - ease(progress.land)) };
     // Geland in een vlak dat zelf doorzichtig is (niet-actieve kaart 0.7): steen even doorzichtig
     const landOp = now.target ? parseFloat(getComputedStyle(now.target.el).opacity) : 1;
     const op = String(+(1 - ease(progress.land) * (1 - landOp)).toFixed(3));
